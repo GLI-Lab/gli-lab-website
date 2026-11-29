@@ -1,0 +1,234 @@
+{
+  "sheets": {
+    "original": {
+      "src": "/images/chat/mascot.webp",
+      "version": "ef4d5575",
+      "frameWidth": 192,
+      "frameHeight": 208,
+      "columns": 8,
+      "rows": 6,
+      "align": "bottom",
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frames": 6
+        },
+        "waiting": {
+          "row": 1,
+          "frames": 6
+        },
+        "waving": {
+          "row": 2,
+          "frames": 4
+        },
+        "jumping": {
+          "row": 3,
+          "frames": 5
+        },
+        "running-left": {
+          "row": 4,
+          "frames": 8
+        },
+        "running-right": {
+          "row": 5,
+          "frames": 8
+        }
+      }
+    },
+    "look": {
+      "src": "/images/chat/mascot-look.webp",
+      "version": "2c05378c",
+      "frameWidth": 192,
+      "frameHeight": 208,
+      "columns": 8,
+      "rows": 4,
+      "align": "bottom",
+      "animations": {
+        "original": {
+          "row": 0,
+          "frames": 16
+        },
+        "book": {
+          "row": 2,
+          "frames": 16
+        }
+      }
+    },
+    "book": {
+      "src": "/images/chat/mascot-book.webp",
+      "version": "df7453bc",
+      "frameWidth": 192,
+      "frameHeight": 232,
+      "columns": 8,
+      "rows": 9,
+      "align": "bottom",
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frames": 6
+        },
+        "waiting": {
+          "row": 1,
+          "frames": 6
+        },
+        "waiting2": {
+          "row": 2,
+          "frames": 6,
+          "frameDurationsMs": [
+            180,
+            180,
+            180,
+            180,
+            180,
+            180
+          ]
+        },
+        "running": {
+          "row": 3,
+          "frames": 6
+        },
+        "search": {
+          "row": 4,
+          "frames": 8,
+          "frameDurationsMs": [
+            150,
+            120,
+            140,
+            220,
+            200,
+            140,
+            130,
+            150
+          ]
+        },
+        "review": {
+          "row": 5,
+          "frames": 6
+        },
+        "jumping": {
+          "row": 6,
+          "frames": 5,
+          "frameDurationsMs": [
+            140,
+            90,
+            110,
+            90,
+            160
+          ]
+        },
+        "failed": {
+          "row": 7,
+          "frames": 8
+        },
+        "running-right": {
+          "row": 8,
+          "frames": 8,
+          "frameDurationsMs": [
+            90,
+            90,
+            90,
+            90,
+            90,
+            90,
+            90,
+            90
+          ]
+        }
+      }
+    },
+    "flight": {
+      "src": "/images/chat/mascot-flight.webp",
+      "version": "ca27fba6",
+      "frameWidth": 320,
+      "frameHeight": 208,
+      "columns": 6,
+      "rows": 2,
+      "align": "center",
+      "animations": {
+        "left": {
+          "row": 0,
+          "frames": 6,
+          "frameDurationsMs": [
+            130,
+            95,
+            75,
+            120,
+            90,
+            85
+          ]
+        },
+        "right": {
+          "row": 1,
+          "frames": 6,
+          "frameDurationsMs": [
+            130,
+            95,
+            75,
+            120,
+            90,
+            85
+          ]
+        }
+      }
+    },
+    "air": {
+      "src": "/images/chat/mascot-air.webp",
+      "version": "da003c45",
+      "frameWidth": 336,
+      "frameHeight": 240,
+      "columns": 6,
+      "rows": 4,
+      "align": "center",
+      "animations": {
+        "hover-left": {
+          "row": 0,
+          "frames": 6,
+          "frameDurationsMs": [
+            140,
+            110,
+            100,
+            130,
+            110,
+            110
+          ]
+        },
+        "hover-right": {
+          "row": 1,
+          "frames": 6,
+          "frameDurationsMs": [
+            140,
+            110,
+            100,
+            130,
+            110,
+            110
+          ]
+        },
+        "left": {
+          "row": 2,
+          "frames": 6,
+          "frameDurationsMs": [
+            130,
+            95,
+            75,
+            120,
+            90,
+            85
+          ]
+        },
+        "right": {
+          "row": 3,
+          "frames": 6,
+          "frameDurationsMs": [
+            130,
+            95,
+            75,
+            120,
+            90,
+            85
+          ]
+        }
+      }
+    }
+  }
+}
