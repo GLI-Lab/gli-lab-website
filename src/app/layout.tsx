@@ -14,6 +14,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next"
 import { getMetadata } from "@/lib/GetMetadata";
 import Header from "@/components/Header";
 import ScrollToTop from "@/components/ScrollToTop";
+import ScrollResetOnNavigate from "@/components/ScrollResetOnNavigate";
 import Footer from "@/components/Footer";
 
 // min-h-screen: 클래스를 사용해 최소 높이를 브라우저 창의 높이와 같게 설정
@@ -32,6 +33,7 @@ export default function RootLayout({children,}:
                 <main className="flex-grow pb-40">
                     {children}
                 </main>
+                <ScrollResetOnNavigate />
                 <Footer/>
             </body>
         </html>

@@ -184,7 +184,18 @@ export default function Header() {
                     {/* # 네비게이션 로고/텍스트 + 네비게이션 햄버거 아이콘 # */}
                     {/* ##################################################### */}
                     <div className={`flex items-center justify-between w-full ${isScrolled ? "py-0.5 sm:py-1" : "py-1 sm:py-2"}`}>
-                        <Link href="/" className="items-center flex min-w-[250px]">
+                        {/* 메인 페이지에서 누르면 이미 와 있는 주소라, Link는 화면을 바꾸지 않는다 (스크롤 위치도 그대로).
+                            그때는 페이지를 새로 불러온다. 맨 위로 올린 뒤에 불러와서, 새로 뜬 페이지가 맨 위에서 시작한다. */}
+                        <Link
+                            href="/"
+                            className="items-center flex min-w-[250px]"
+                            onNavigate={(event) => {
+                                if (window.location.pathname !== "/") return;
+                                event.preventDefault();
+                                window.scrollTo(0, 0);
+                                window.location.reload();
+                            }}
+                        >
                             <div className={` ${isScrolled ? "h-[40px] w-[40px] sm:h-[50px] sm:w-[50px]" : "h-[50px] w-[50px] sm:h-[60px] sm:w-[60px] lg:h-[70px] lg:w-[70px]"}`}>
                                 <Image src={`${isScrolled ? "/images/logo/GLI_logo_black.png" : "/images/logo/GLI_logo_green.png"}`} alt="logo" width="96" height="96" quality={100}/>
                             </div>
