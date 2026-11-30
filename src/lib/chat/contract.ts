@@ -4,6 +4,7 @@
  *   요청  POST <endpoint>, Content-Type: application/json, 본문 = ChatRequestBody
  *   응답  성공 → 200, text/plain 스트림. 답변 글자가 생성되는 대로 이어서 온다.
  *         실패 → 4xx/5xx, application/json, 본문 = ChatErrorBody
+ *         사용 한도를 센 응답이면 성공이든 실패든 헤더에 방문자의 오늘 사용량이 실려 온다 (CHAT_USAGE_HEADERS)
  *
  * 파일 위치
  *   src/lib/chat/         API. 이 폴더가 통째로 "나중에 다른 저장소·서버로 옮길 수 있는 부분"이다.
@@ -19,6 +20,7 @@
  * 옮길 때 할 일
  *   1. 이 폴더를 새 프로젝트로 복사하고, 그쪽 서버의 POST 경로에 handleChatRequest를 연결한다.
  *   2. 주소가 달라지므로 새 서버의 응답에 CORS 헤더를 붙인다 (지금은 같은 주소라 없다).
+ *      사용량 헤더(CHAT_USAGE_HEADERS)는 Access-Control-Expose-Headers에도 적어야 위젯이 읽을 수 있다.
  *   3. layout.tsx의 <ChatWidget />에 endpoint="https://…"를 넘기고 `src/app/api/chat`을 지운다.
  *   4. 이 폴더에는 이 파일만 남기고 나머지를 지운다. 위젯이 이 파일을 계속 쓴다.
  */
@@ -40,6 +42,21 @@ export const CHAT_LIMITS = {
   /** 메시지 전체의 글자 수 합 */
   maxTotalChars: 16000,
 } as const;
+
+/**
+ * 방문자의 오늘 사용량. 서버가 응답 헤더(CHAT_USAGE_HEADERS)에 실어 보내고, 위젯이 대화창에 보여 준다.
+ * 방금 받은 질문까지 센 값이다. 사용량만 따로 묻는 요청은 없다 (서버 요청과 Redis 명령을 늘리지 않기 위해서다).
+ * 그래서 위젯은 첫 질문의 응답을 받기 전에는 이 값을 모른다.
+ */
+export interface ChatUsage {
+  /** 방문자 한 명이 하루에 보낼 수 있는 질문 수 */
+  limit: number;
+  /** 오늘 더 보낼 수 있는 질문 수. 사이트 전체의 하루 한도가 먼저 닿으면 그만큼으로 줄어든다 */
+  remaining: number;
+}
+
+/** ChatUsage를 실어 보내는 응답 헤더. 서버가 한도를 세지 못했으면(Redis를 쓸 수 없을 때) 붙지 않는다. */
+export const CHAT_USAGE_HEADERS = { limit: 'X-RateLimit-Limit', remaining: 'X-RateLimit-Remaining' } as const;
 
 export type ChatRole = 'user' | 'assistant';
 

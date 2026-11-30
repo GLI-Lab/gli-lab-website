@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { ChatRole } from '@/lib/chat/contract';
+import type { ChatRole, ChatUsage } from '@/lib/chat/contract';
 import { buildRequestMessages, ChatApiError, newConversationId, streamChat, type ChatFailure } from './chatApi';
 
 /**
@@ -24,6 +24,8 @@ export interface UiMessage {
 export function useChat(endpoint: string) {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [busy, setBusy] = useState(false);
+  /** 방문자의 오늘 사용량. 서버가 응답마다 알려 준다. 첫 응답을 받기 전에는 모른다 (null). 대화를 지워도 남는다. */
+  const [usage, setUsage] = useState<ChatUsage | null>(null);
 
   const nextId = useRef(1);
   const abortRef = useRef<AbortController | null>(null);
@@ -58,7 +60,7 @@ export function useChat(endpoint: string) {
       const request = buildRequestMessages(history.map(({ role, content }) => ({ role, content })));
       conversationRef.current ||= newConversationId();
       const body = { messages: request, conversation: conversationRef.current };
-      for await (const piece of streamChat(endpoint, body, controller.signal)) {
+      for await (const piece of streamChat(endpoint, body, controller.signal, setUsage)) {
         received += piece;
         patch(answerId, (message) => ({ ...message, content: message.content + piece }));
       }
@@ -89,5 +91,5 @@ export function useChat(endpoint: string) {
     setMessages([]);
   };
 
-  return { messages, busy, send, stop, reset };
+  return { messages, busy, usage, send, stop, reset };
 }

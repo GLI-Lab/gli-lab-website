@@ -1,9 +1,11 @@
 import {
   CHAT_LIMITS,
+  CHAT_USAGE_HEADERS,
   type ChatErrorBody,
   type ChatErrorCode,
   type ChatMessage,
   type ChatRequestBody,
+  type ChatUsage,
 } from '@/lib/chat/contract';
 
 /**
@@ -66,11 +68,14 @@ export function newConversationId(): string {
  *   for await (const piece of streamChat(endpoint, { messages, conversation }, signal)) { … }
  *
  * 실패하면 ChatApiError를 던진다. signal로 끊으면 fetch가 던지는 AbortError가 그대로 나온다.
+ *
+ * @param onUsage 응답에 방문자의 오늘 사용량이 실려 있으면 답변 글자보다 먼저 한 번 부른다. 한도에 걸려 실패한 응답에도 실려 온다.
  */
 export async function* streamChat(
   endpoint: string,
   body: ChatRequestBody,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onUsage?: (usage: ChatUsage) => void
 ): AsyncGenerator<string> {
   let response: Response;
   try {
@@ -84,6 +89,9 @@ export async function* streamChat(
     if (signal.aborted) throw error;
     throw new ChatApiError('network');
   }
+
+  const usage = readUsage(response);
+  if (usage) onUsage?.(usage);
 
   if (!response.ok || !response.body) {
     throw new ChatApiError(await readFailure(response));
@@ -105,6 +113,17 @@ export async function* streamChat(
   } finally {
     reader.releaseLock();
   }
+}
+
+/** 응답 헤더에서 오늘 사용량을 읽는다. 헤더가 없거나(서버가 세지 못함) 숫자가 아니면 null */
+function readUsage(response: Response): ChatUsage | null {
+  const limit = response.headers.get(CHAT_USAGE_HEADERS.limit);
+  const remaining = response.headers.get(CHAT_USAGE_HEADERS.remaining);
+  if (limit == null || remaining == null) return null;
+
+  const usage = { limit: Number(limit), remaining: Number(remaining) };
+  const valid = Number.isInteger(usage.limit) && Number.isInteger(usage.remaining) && usage.limit > 0 && usage.remaining >= 0;
+  return valid ? usage : null;
 }
 
 const KNOWN_CODES: readonly ChatErrorCode[] = ['invalid_request', 'rate_limited', 'not_configured', 'upstream_error'];

@@ -1,5 +1,11 @@
 import { readChatServerConfig, UPSTREAM_TIMEOUT_MS } from './config';
-import { CHAT_LIMITS, type ChatErrorBody, type ChatErrorCode, type ChatMessage } from './contract';
+import {
+  CHAT_LIMITS,
+  CHAT_USAGE_HEADERS,
+  type ChatErrorBody,
+  type ChatErrorCode,
+  type ChatMessage,
+} from './contract';
 import { countLimited, newLogId, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
@@ -45,10 +51,18 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
 
   const visitor = await visitorId(request);
   const limit = await checkRateLimit(visitor, at);
+  // 한도를 센 뒤의 응답에는 모두 방문자의 오늘 사용량을 싣는다. 위젯이 대화창에 보여 준다.
+  const usageHeaders: Record<string, string> = limit.usage
+    ? {
+        [CHAT_USAGE_HEADERS.limit]: String(limit.usage.limit),
+        [CHAT_USAGE_HEADERS.remaining]: String(limit.usage.remaining),
+      }
+    : {};
   if (!limit.allowed) {
     keepAlive(countLimited(limit.scope, at));
     return errorResponse(429, 'rate_limited', 'Too many requests.', {
       'Retry-After': String(limit.retryAfterSeconds),
+      ...usageHeaders,
     });
   }
 
@@ -89,6 +103,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
         'Cache-Control': 'no-store',
         // 중간 프록시(nginx)가 답변을 모았다가 한꺼번에 보내지 않게 한다.
         'X-Accel-Buffering': 'no',
+        ...usageHeaders,
       },
     });
   } catch (error) {
@@ -102,7 +117,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
           : { status: 'upstream_error', upstream: status, answer: '', firstMs: null }
       )
     );
-    return errorResponse(502, 'upstream_error', `The model API call failed (status ${status}).`);
+    return errorResponse(502, 'upstream_error', `The model API call failed (status ${status}).`, usageHeaders);
   }
 }
 

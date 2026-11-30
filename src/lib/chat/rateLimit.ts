@@ -1,4 +1,5 @@
 import { RATE_LIMITS } from './config';
+import type { ChatUsage } from './contract';
 import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset } from './store';
 
 /**
@@ -22,9 +23,10 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset 
 /** 어느 한도에 걸렸는지: 방문자별 1분, 방문자별 하루, 전체 하루 */
 export type RateLimitScope = 'minute' | 'day' | 'total';
 
+/** usage: 이 요청까지 센 방문자의 오늘 사용량. 세지 못하고 통과시킨 경우에는 null */
 export type RateLimitResult =
-  | { allowed: true }
-  | { allowed: false; scope: RateLimitScope; retryAfterSeconds: number };
+  | { allowed: true; usage: ChatUsage | null }
+  | { allowed: false; scope: RateLimitScope; retryAfterSeconds: number; usage: ChatUsage };
 
 /** Redis 응답을 이 시간 넘게 기다리지 않는다. 넘으면 통과시킨다. */
 const REDIS_TIMEOUT_MS = 1500;
@@ -42,7 +44,7 @@ export const dailyTotalKey = (dataset: ChatDataset, now: number) => `${KEY_PREFI
  */
 export async function checkRateLimit(visitor: string, now: number): Promise<RateLimitResult> {
   const redis = getRedis();
-  if (!redis) return { allowed: true };
+  if (!redis) return { allowed: true, usage: null };
 
   try {
     const prefix = KEY_PREFIXES[CURRENT_DATASET];
@@ -65,8 +67,14 @@ export async function checkRateLimit(visitor: string, now: number): Promise<Rate
     const perDay = Number(results[2]);
     const total = Number(results[4]);
 
+    // 방문자에게 보여 줄 오늘 사용량. 방문자 한도와 사이트 전체 한도 중 먼저 닿는 쪽까지 남은 만큼이 "남은 질문 수"다.
+    const usage: ChatUsage = {
+      limit: RATE_LIMITS.perVisitorPerDay,
+      remaining: Math.max(0, Math.min(RATE_LIMITS.perVisitorPerDay - perDay, RATE_LIMITS.totalPerDay - total)),
+    };
+
     if (perMinute > RATE_LIMITS.perVisitorPerMinute) {
-      return { allowed: false, scope: 'minute', retryAfterSeconds: 60 - Math.floor((now % 60_000) / 1000) };
+      return { allowed: false, scope: 'minute', retryAfterSeconds: 60 - Math.floor((now % 60_000) / 1000), usage };
     }
     if (perDay > RATE_LIMITS.perVisitorPerDay || total > RATE_LIMITS.totalPerDay) {
       const nextDay = Date.UTC(
@@ -78,11 +86,12 @@ export async function checkRateLimit(visitor: string, now: number): Promise<Rate
         allowed: false,
         scope: perDay > RATE_LIMITS.perVisitorPerDay ? 'day' : 'total',
         retryAfterSeconds: Math.ceil((nextDay - now) / 1000),
+        usage,
       };
     }
-    return { allowed: true };
+    return { allowed: true, usage };
   } catch (error) {
     console.warn('[chatbot] rate limit check failed; allowing the request:', error);
-    return { allowed: true };
+    return { allowed: true, usage: null };
   }
 }

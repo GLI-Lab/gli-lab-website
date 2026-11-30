@@ -137,6 +137,7 @@ const INPUT_MAX_HEIGHT = 120;
 function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClose: () => void }) {
   const [t] = useState(pickStrings);
   const [draft, setDraft] = useState('');
+  const { usage } = chat;
 
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -193,8 +194,22 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
         sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(34rem,calc(100dvh_-_9.125rem))] sm:w-[23.5rem]"
     >
       <header className="flex items-center justify-between gap-2 bg-brand-primary py-1 pl-4 pr-2 text-white">
-        <h2 className="text-[15.5px] font-semibold">{t.title}</h2>
-        <div className="flex items-center">
+        {/* 아주 좁은 화면(320px)에서 사용량 표시까지 한 줄에 들어가지 않으면, 줄을 바꾸지 않고 제목 끝을 줄인다. */}
+        <h2 className="min-w-0 truncate text-[15.5px] font-semibold">{t.title}</h2>
+        <div className="flex shrink-0 items-center">
+          {/* 오늘 사용량. 서버가 응답에 실어 보내므로, 첫 질문의 응답을 받은 뒤부터 보인다 (useChat의 usage). */}
+          {usage && (
+            <span
+              title={t.usageDetail(usage.limit - usage.remaining, usage.limit)}
+              className="mr-1.5 whitespace-nowrap rounded-full bg-white/15 px-2 py-0.5 text-[12px] font-medium tabular-nums"
+            >
+              {/* 표시 글은 언어와 상관없이 같다. 설명만 브라우저 언어를 따른다. */}
+              <span aria-hidden="true">
+                Limit {usage.limit - usage.remaining}/{usage.limit}
+              </span>
+              <span className="sr-only">{t.usageDetail(usage.limit - usage.remaining, usage.limit)}</span>
+            </span>
+          )}
           <button
             type="button"
             onClick={chat.reset}
@@ -349,6 +364,8 @@ interface Strings {
   greeting: string;
   intro: string;
   placeholder: string;
+  /** 대화창 머리말의 오늘 사용량 표시("Limit 3/50")에 마우스를 올리면 뜨는 설명. 화면 읽기 프로그램은 이 문장을 읽는다 */
+  usageDetail: (used: number, limit: number) => string;
   send: string;
   stop: string;
   reset: string;
@@ -363,6 +380,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     greeting: '안녕하세요!\n궁금한 것을 물어보세요.',
     intro: '안녕하세요! 궁금한 것을 물어보세요.\n아직 연구실 자료가 연결되어 있지 않아, 연구실에 대한 질문에는 답하지 못합니다.',
     placeholder: '메시지를 입력하세요',
+    usageDetail: (used, limit) => `오늘 보낸 질문 ${used}건, 하루 한도 ${limit}건`,
     send: '보내기',
     stop: '답변 멈추기',
     reset: '대화 지우기',
@@ -381,6 +399,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     greeting: 'Hello!\nAsk me anything.',
     intro: 'Hello! Ask me anything.\nI am not connected to the lab’s materials yet, so I cannot answer questions about the lab itself.',
     placeholder: 'Type a message',
+    usageDetail: (used, limit) => `${used} of ${limit} questions used today`,
     send: 'Send',
     stop: 'Stop',
     reset: 'Clear conversation',
