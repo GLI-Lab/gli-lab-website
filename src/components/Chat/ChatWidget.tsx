@@ -192,7 +192,7 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
         rounded-2xl border border-border-primary bg-white shadow-2xl outline-none animate-fade-up [animation-duration:200ms] motion-reduce:animate-none
         sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(34rem,calc(100dvh_-_9.125rem))] sm:w-[23.5rem]"
     >
-      <header className="flex items-center justify-between gap-2 bg-brand-primary py-2.5 pl-4 pr-2 text-white">
+      <header className="flex items-center justify-between gap-2 bg-brand-primary py-1 pl-4 pr-2 text-white">
         <h2 className="text-[15.5px] font-semibold">{t.title}</h2>
         <div className="flex items-center">
           <button
@@ -239,9 +239,9 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
           event.preventDefault();
           submit();
         }}
-        className="border-t border-border-primary bg-white px-2.5 pb-2 pt-2.5"
+        className="border-t border-border-primary bg-white p-2"
       >
-        <div className="flex items-end gap-2 rounded-xl border border-border-secondary py-1.5 pl-3 pr-1.5 transition focus-within:border-brand-primary">
+        <div className="flex items-end gap-2 rounded-xl border border-border-secondary py-1 pl-3 pr-1 transition focus-within:border-brand-primary">
           {/* 글자 크기 16px: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. */}
           <textarea
             ref={inputRef}
@@ -289,7 +289,6 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
             </button>
           )}
         </div>
-        <p className="mt-1.5 text-center text-[11.5px] leading-tight text-text-muted">{t.notice}</p>
       </form>
     </section>
   );
@@ -350,7 +349,6 @@ interface Strings {
   greeting: string;
   intro: string;
   placeholder: string;
-  notice: string;
   send: string;
   stop: string;
   reset: string;
@@ -365,7 +363,6 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     greeting: '안녕하세요!\n궁금한 것을 물어보세요.',
     intro: '안녕하세요! 궁금한 것을 물어보세요.\n아직 연구실 자료가 연결되어 있지 않아, 연구실에 대한 질문에는 답하지 못합니다.',
     placeholder: '메시지를 입력하세요',
-    notice: 'AI가 생성한 답변이며 정확하지 않을 수 있습니다.',
     send: '보내기',
     stop: '답변 멈추기',
     reset: '대화 지우기',
@@ -384,7 +381,6 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     greeting: 'Hello!\nAsk me anything.',
     intro: 'Hello! Ask me anything.\nI am not connected to the lab’s materials yet, so I cannot answer questions about the lab itself.',
     placeholder: 'Type a message',
-    notice: 'Answers are AI-generated and may be inaccurate.',
     send: 'Send',
     stop: 'Stop',
     reset: 'Clear conversation',
