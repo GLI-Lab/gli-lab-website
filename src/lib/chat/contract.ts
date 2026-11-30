@@ -13,7 +13,8 @@
  * API를 옮길 수 있게 지키는 규칙
  *   - 이 폴더(src/lib/chat) 안의 파일은 폴더 밖의 코드(`@/…`)와 `next/*`를 가져오지 않는다.
  *   - 화면은 이 폴더에서 이 파일만 가져온다. 나머지(handler.ts 등)는 서버 전용이다.
- *   - 사이트와 맞닿는 곳은 두 군데뿐이다: `src/app/api/chat/route.ts`(API 연결), `src/app/layout.tsx`(위젯 배치).
+ *   - 사이트와 맞닿는 곳은 세 군데뿐이다: `src/app/api/chat/route.ts`(API 연결), `src/app/layout.tsx`(위젯 배치),
+ *     `src/lib/chatAdmin.ts`(관리자 화면이 대화 기록을 읽고 지운다).
  *
  * 옮길 때 할 일
  *   1. 이 폴더를 새 프로젝트로 복사하고, 그쪽 서버의 POST 경로에 handleChatRequest를 연결한다.
@@ -47,9 +48,21 @@ export interface ChatMessage {
   content: string;
 }
 
-/** 마지막 메시지가 이번 질문(role: 'user')이고, 그 앞은 이전 대화다. 서버는 대화를 저장하지 않는다. */
+/** 서버가 대화 기록(질문과 답변)을 보관하는 날 수. 지나면 자동으로 지워진다 (`log.ts`). */
+export const CHAT_LOG_RETENTION_DAYS = 30;
+
+/**
+ * 마지막 메시지가 이번 질문(role: 'user')이고, 그 앞은 이전 대화다.
+ * 서버는 답변을 만들 때 저장해 둔 대화를 쓰지 않는다. 그래서 위젯이 질문할 때마다 이전 대화를 함께 보낸다.
+ * (질문과 답변을 기록으로 남기기는 한다. 관리자가 읽는 용도이고, 답변을 만드는 데는 쓰지 않는다.)
+ */
 export interface ChatRequestBody {
   messages: ChatMessage[];
+  /**
+   * 선택. 대화 하나를 가리키는 임의의 값 (영문·숫자 8~32자). 위젯이 새 대화마다 새로 만든다.
+   * 기록에서 같은 대화의 질문들을 묶는 데만 쓴다. 형식이 틀리면 없는 것으로 본다.
+   */
+  conversation?: string;
 }
 
 /**

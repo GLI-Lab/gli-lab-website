@@ -1,39 +1,89 @@
 import { readChatServerConfig, UPSTREAM_TIMEOUT_MS } from './config';
 import { CHAT_LIMITS, type ChatErrorBody, type ChatErrorCode, type ChatMessage } from './contract';
+import { countLimited, newLogId, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
+import { visitorId } from './store';
+
+export interface ChatHandlerOptions {
+  /**
+   * 응답을 보낸 뒤에 끝나는 일(대화 기록 쓰기)을 넘겨받아, 그 일이 끝날 때까지 서버가 살아 있게 한다.
+   * 서버리스(Vercel 등)에서는 응답이 끝나면 함수가 멈출 수 있어서 필요하다. Next.js에서는 `after`를 연결한다
+   * (`src/app/api/chat/route.ts`). 계속 떠 있는 서버라면 넘기지 않아도 기록이 남는다.
+   */
+  waitUntil?: (work: Promise<unknown>) => void;
+}
 
 /**
  * 챗봇 API의 입구. 웹 표준 Request를 받아 Response를 돌려준다 (형식은 ./contract.ts).
  * Next.js에 묶인 코드가 없어서, Request → Response 함수를 받는 서버라면 어디에든 그대로 연결할 수 있다.
  *
- * 순서: 설정 확인 → 요청 형식 검사 → 사용 한도 → 모델 호출.
- * 형식이 틀린 요청은 한도를 세기 전에 돌려보낸다. 대화는 서버에 저장하지 않는다.
+ * 순서: 설정 확인 → 요청 형식 검사 → 사용 한도 → 모델 호출 → 기록.
+ * 형식이 틀린 요청은 한도를 세기 전에 돌려보낸다.
+ * 한도를 통과한 질문은 답변과 함께 기록으로 남긴다 (./log.ts). 기록은 답변을 다 보낸 뒤에 쓰므로 응답을 늦추지 않는다.
  */
-export async function handleChatRequest(request: Request): Promise<Response> {
+export async function handleChatRequest(request: Request, options: ChatHandlerOptions = {}): Promise<Response> {
+  const at = Date.now();
+  const keepAlive = (work: Promise<unknown>) => {
+    try {
+      options.waitUntil?.(work);
+    } catch (error) {
+      console.warn('[chatbot] waitUntil failed; the chat log may be lost:', error);
+    }
+  };
+
   const config = readChatServerConfig();
   if (!config) {
     return errorResponse(503, 'not_configured', 'OPENAI_API_KEY is not set on the server.');
   }
 
-  const messages = await readMessages(request);
-  if (typeof messages === 'string') {
-    return errorResponse(400, 'invalid_request', messages);
+  const body = await readBody(request);
+  if (typeof body === 'string') {
+    return errorResponse(400, 'invalid_request', body);
   }
+  const { messages, conversation } = body;
 
-  const limit = await checkRateLimit(request);
+  const visitor = await visitorId(request);
+  const limit = await checkRateLimit(visitor, at);
   if (!limit.allowed) {
+    keepAlive(countLimited(limit.scope, at));
     return errorResponse(429, 'rate_limited', 'Too many requests.', {
       'Retry-After': String(limit.retryAfterSeconds),
     });
   }
 
+  /** 이 질문의 기록을 남긴다. 어떻게 끝났는지에 따라 달라지는 부분만 받는다. */
+  const log = (result: Pick<ChatLogEntry, 'status' | 'answer' | 'firstMs' | 'upstream'>) =>
+    writeChatLog({
+      id: newLogId(at),
+      at,
+      visitor,
+      conversation,
+      page: refererPath(request),
+      model: config.model,
+      question: messages[messages.length - 1].content,
+      inputChars: messages.reduce((sum, message) => sum + message.content.length, 0),
+      ms: Date.now() - at,
+      ...result,
+    });
+
+  const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+  /** 답변이 끝까지 가지 못했다면 그 이유. 방문자가 끊은 것을 먼저 본다. */
+  const interruption = () => (request.signal.aborted ? 'stopped' : timeout.aborted ? 'timeout' : null);
+
   try {
     // 방문자가 창을 닫으면(request.signal) 모델 호출도 끊는다.
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]);
-    const stream = await streamChatCompletion(config, messages, signal);
+    const signal = AbortSignal.any([request.signal, timeout]);
+    const answer = recordAnswer(await streamChatCompletion(config, messages, signal), signal, ({ text, firstAt }) =>
+      log({
+        status: interruption() ?? (text.trim() ? 'ok' : 'empty'),
+        answer: text,
+        firstMs: firstAt == null ? null : firstAt - at,
+      })
+    );
+    keepAlive(answer.done);
 
-    return new Response(stream, {
+    return new Response(answer.stream, {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -44,12 +94,23 @@ export async function handleChatRequest(request: Request): Promise<Response> {
   } catch (error) {
     console.error('[chatbot]', error);
     const status = error instanceof UpstreamError ? error.status : 0;
+    const interrupted = interruption();
+    keepAlive(
+      log(
+        interrupted
+          ? { status: interrupted, answer: '', firstMs: null }
+          : { status: 'upstream_error', upstream: status, answer: '', firstMs: null }
+      )
+    );
     return errorResponse(502, 'upstream_error', `The model API call failed (status ${status}).`);
   }
 }
 
-/** 요청 본문을 읽어 메시지 목록을 돌려준다. 형식이 틀리면 이유를 문자열로 돌려준다. */
-async function readMessages(request: Request): Promise<ChatMessage[] | string> {
+/** 기록에서 대화를 묶는 값의 형식. 위젯이 만든 값만 통과한다. */
+const CONVERSATION_ID = /^[a-z0-9]{8,32}$/i;
+
+/** 요청 본문을 읽어 메시지 목록과 대화 id를 돌려준다. 형식이 틀리면 이유를 문자열로 돌려준다. */
+async function readBody(request: Request): Promise<{ messages: ChatMessage[]; conversation: string } | string> {
   let body: unknown;
   try {
     const raw = await request.text();
@@ -60,7 +121,7 @@ async function readMessages(request: Request): Promise<ChatMessage[] | string> {
     return 'Request body must be JSON.';
   }
 
-  const list = (body as { messages?: unknown } | null)?.messages;
+  const { messages: list, conversation: given } = (body ?? {}) as { messages?: unknown; conversation?: unknown };
   if (!Array.isArray(list) || list.length === 0) return '`messages` must be a non-empty array.';
   if (list.length > CHAT_LIMITS.maxMessages) return `At most ${CHAT_LIMITS.maxMessages} messages are allowed.`;
 
@@ -82,7 +143,18 @@ async function readMessages(request: Request): Promise<ChatMessage[] | string> {
   if (total > CHAT_LIMITS.maxTotalChars) return `Messages can total at most ${CHAT_LIMITS.maxTotalChars} characters.`;
   if (messages[messages.length - 1].role !== 'user') return 'The last message must be from the user.';
 
-  return messages;
+  // 대화 id는 기록을 묶는 데만 쓰므로, 형식이 틀렸다고 요청을 돌려보내지는 않는다.
+  const conversation = typeof given === 'string' && CONVERSATION_ID.test(given) ? given : '';
+  return { messages, conversation };
+}
+
+/** 질문할 때 보고 있던 페이지의 경로. 브라우저가 보내는 Referer 헤더에서 경로만 꺼낸다 (?뒤는 버린다). */
+function refererPath(request: Request): string {
+  try {
+    return new URL(request.headers.get('referer') ?? '').pathname.slice(0, 200);
+  } catch {
+    return '';
+  }
 }
 
 function errorResponse(

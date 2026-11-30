@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { ChatRole } from '@/lib/chat/contract';
-import { buildRequestMessages, ChatApiError, streamChat, type ChatFailure } from './chatApi';
+import { buildRequestMessages, ChatApiError, newConversationId, streamChat, type ChatFailure } from './chatApi';
 
 /**
  * 대화 상태. 메시지 목록을 들고, 질문을 보내고, 도착하는 답변을 목록에 이어 붙인다.
- * 대화는 이 훅(브라우저 메모리)에만 있다. 페이지를 새로고침하면 사라지고, 사이트 안에서 페이지를 옮길 때는 유지된다
- * (위젯이 layout에 있어서 다시 그려지지 않는다).
+ * 화면에 보이는 대화는 이 훅(브라우저 메모리)에만 있다. 페이지를 새로고침하면 사라지고, 사이트 안에서 페이지를 옮길 때는
+ * 유지된다 (위젯이 layout에 있어서 다시 그려지지 않는다).
+ * 서버는 질문과 답변을 기록으로 남기지만(`src/lib/chat/log.ts`), 그 기록을 위젯으로 되돌려 주지는 않는다.
  */
 
 export interface UiMessage {
@@ -26,6 +27,8 @@ export function useChat(endpoint: string) {
 
   const nextId = useRef(1);
   const abortRef = useRef<AbortController | null>(null);
+  /** 지금 대화를 가리키는 값. 첫 질문을 보낼 때 만들고, 대화를 지우면 버린다. */
+  const conversationRef = useRef('');
 
   // 위젯이 화면에서 사라지면 진행 중인 요청을 끊는다.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -53,7 +56,9 @@ export function useChat(endpoint: string) {
     let received = '';
     try {
       const request = buildRequestMessages(history.map(({ role, content }) => ({ role, content })));
-      for await (const piece of streamChat(endpoint, request, controller.signal)) {
+      conversationRef.current ||= newConversationId();
+      const body = { messages: request, conversation: conversationRef.current };
+      for await (const piece of streamChat(endpoint, body, controller.signal)) {
         received += piece;
         patch(answerId, (message) => ({ ...message, content: message.content + piece }));
       }
@@ -80,6 +85,7 @@ export function useChat(endpoint: string) {
   /** 대화를 지우고 처음 상태로 돌린다. */
   const reset = () => {
     abortRef.current?.abort();
+    conversationRef.current = '';
     setMessages([]);
   };
 

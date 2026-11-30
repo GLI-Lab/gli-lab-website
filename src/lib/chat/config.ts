@@ -59,6 +59,7 @@ export const UPSTREAM_TIMEOUT_MS = 50_000;
 /**
  * 사용 한도. 공개된 주소라 누구나 부를 수 있으므로, 요금이 새지 않게 건수를 막는다.
  * Upstash Redis(UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN)에 세며, 이 환경변수가 없으면 한도 없이 동작한다.
+ * 대화 기록도 같은 Redis에 남는다 (log.ts). 보관 기간은 contract.ts의 CHAT_LOG_RETENTION_DAYS.
  */
 export const RATE_LIMITS = {
   /** 방문자 한 명(IP)이 1분에 보낼 수 있는 질문 수 */

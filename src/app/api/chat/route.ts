@@ -1,3 +1,5 @@
+import { after } from 'next/server';
+
 import { handleChatRequest } from '@/lib/chat/handler';
 
 /**
@@ -9,5 +11,8 @@ import { handleChatRequest } from '@/lib/chat/handler';
 export const maxDuration = 60;
 
 export function POST(request: Request) {
-  return handleChatRequest(request);
+  return handleChatRequest(request, {
+    // 대화 기록은 답변을 다 보낸 뒤에 쓴다. 그때까지 함수가 멈추지 않게 붙잡아 둔다.
+    waitUntil: (work) => after(() => work),
+  });
 }

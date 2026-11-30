@@ -1,0 +1,181 @@
+import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS } from './contract';
+import type { RateLimitScope } from './rateLimit';
+import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset } from './store';
+
+/**
+ * 대화 기록. 방문자의 질문과 챗봇의 답변을 Upstash Redis에 남긴다. 서버 전용.
+ * 읽고 지우는 일은 관리자 화면(/admin/chatbot, `src/lib/chatAdmin.ts`)이 한다. 답변을 만드는 데는 쓰지 않는다.
+ *
+ * 무엇을 남기나
+ *   - 사용 한도를 통과해 모델을 부른 질문은 한 건씩 남긴다 (ChatLogEntry). 모델 호출이 실패한 경우도 포함한다.
+ *   - 한도에 걸려 거절한 요청은 내용 없이 횟수만 센다. 거절은 한도 없이 쌓일 수 있어서, 내용까지 남기면
+ *     요청을 쏟아붓는 것만으로 저장소를 채울 수 있기 때문이다.
+ *   - 형식이 틀린 요청과 API 키가 없어 거절한 요청은 남기지 않는다.
+ *   - IP는 남기지 않는다. 방문자는 한도를 셀 때와 같은 해시 값으로만 구분한다 (store.ts).
+ *
+ * 저장 형태 (날짜는 한국 시간 기준. 관리자가 "어제의 대화"를 한국 날짜로 찾기 때문이다)
+ *   - `<prefix>:log:<날짜>`      해시. 필드 = 기록 id, 값 = ChatLogEntry. 한 건만 골라 지울 수 있게 해시로 둔다.
+ *   - `<prefix>:limited:<날짜>`  해시. 필드 = 걸린 한도(minute, day, total), 값 = 거절한 횟수
+ *   - 둘 다 마지막으로 쓴 뒤 CHAT_LOG_RETENTION_DAYS일이 지나면 자동으로 지워진다.
+ *   - prefix는 사용 한도와 같다: 로컬 개발 서버면 `chat-dev`, 그 밖에는 `chat`.
+ *
+ * 크기: 하루 전체 한도(RATE_LIMITS.totalPerDay)가 하루에 남는 기록 수의 상한이기도 하다.
+ * 기록 한 건은 보통 1KB 안팎이고, 질문과 답변이 모두 한도까지 찬 한글이면 15KB쯤 된다.
+ * 하루 한도를 매일 꽉 채우는 날이 한 달 이어지면 200MB를 넘는다 (Upstash 무료 저장 한도는 250MB).
+ * 그런 일은 관리자 화면의 사용량에 먼저 드러나므로, 그때 기록을 지우거나 보관 기간을 줄인다.
+ *
+ * 이 파일의 함수는 예외를 던지지 않는다. 기록이 실패해도 답변은 그대로 나가야 하기 때문이다.
+ */
+
+/**
+ * 질문 한 건이 어떻게 끝났는지.
+ *   ok              답변을 끝까지 보냄
+ *   empty           모델이 글자를 하나도 내지 않고 끝냄 (출력 한도를 추론에 다 쓴 경우 등)
+ *   stopped         방문자가 멈춤 버튼을 눌렀거나 창을 닫음. answer에는 그때까지 보낸 부분이 들어 있다
+ *   timeout         UPSTREAM_TIMEOUT_MS를 넘겨 서버가 끊음
+ *   upstream_error  모델 API가 답변을 시작하지 못함 (키·모델 이름이 틀림, 요금 한도 초과 등). upstream에 HTTP 상태
+ */
+export type ChatLogStatus = 'ok' | 'empty' | 'stopped' | 'timeout' | 'upstream_error';
+
+export interface ChatLogEntry {
+  /** 기록을 가리키는 값 (삭제 요청에 쓴다) */
+  id: string;
+  /** 질문이 도착한 시각 (ms) */
+  at: number;
+  /** 방문자를 구분하는 해시 값. 같은 IP면 날짜가 달라도 같다 */
+  visitor: string;
+  /** 위젯이 대화마다 만드는 임의의 값. 위젯을 거치지 않은 요청이면 빈 문자열 */
+  conversation: string;
+  /** 질문할 때 보고 있던 페이지의 경로 (Referer 헤더에서 읽는다). 알 수 없으면 빈 문자열 */
+  page: string;
+  model: string;
+  status: ChatLogStatus;
+  /** status가 'upstream_error'일 때 모델 API가 돌려준 HTTP 상태. 연결 자체가 안 됐으면 0 */
+  upstream?: number;
+  question: string;
+  answer: string;
+  /** 모델에 보낸 글자 수 (이전 대화 + 이번 질문). 지시문은 빼고 센다 */
+  inputChars: number;
+  /** 첫 글자가 나올 때까지 걸린 시간 (ms). 글자가 하나도 나오지 않았으면 null */
+  firstMs: number | null;
+  /** 끝날 때까지 걸린 시간 (ms) */
+  ms: number;
+}
+
+const RETENTION_SECONDS = 60 * 60 * 24 * CHAT_LOG_RETENTION_DAYS;
+
+/** 기록을 쓸 때 Redis를 이 시간 넘게 기다리지 않는다. 답변을 다 보낸 뒤의 일이라 방문자는 기다리지 않는다. */
+const WRITE_TIMEOUT_MS = 3000;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/** 시각이 속한 한국 날짜 ("2026-11-30"). 기록이 쌓이는 키의 날짜다. */
+export const logDay = (at: number) => new Date(at + KST_OFFSET_MS).toISOString().slice(0, 10);
+
+export const logKey = (dataset: ChatDataset, day: string) => `${KEY_PREFIXES[dataset]}:log:${day}`;
+export const limitedKey = (dataset: ChatDataset, day: string) => `${KEY_PREFIXES[dataset]}:limited:${day}`;
+
+/** 새 기록의 id. 시각이 앞에 있어서 글자순으로 늘어놓으면 시간순이 된다. */
+export function newLogId(at: number): string {
+  return `${at.toString(36)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+}
+
+/** 기록 한 건을 남긴다. 저장소가 없거나 실패하면 조용히 넘어간다. */
+export async function writeChatLog(entry: ChatLogEntry): Promise<void> {
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    const key = logKey(CURRENT_DATASET, logDay(entry.at));
+    const stored: ChatLogEntry = { ...entry, answer: entry.answer.slice(0, CHAT_LIMITS.maxMessageChars) };
+    await withTimeout(
+      redis.pipeline().hset(key, { [entry.id]: stored }).expire(key, RETENTION_SECONDS).exec(),
+      WRITE_TIMEOUT_MS
+    );
+  } catch (error) {
+    console.warn('[chatbot] failed to write the chat log:', error);
+  }
+}
+
+/** 한도에 걸려 거절한 요청을 한 번 센다. 내용은 남기지 않는다. */
+export async function countLimited(scope: RateLimitScope, at: number): Promise<void> {
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    const key = limitedKey(CURRENT_DATASET, logDay(at));
+    await withTimeout(redis.pipeline().hincrby(key, scope, 1).expire(key, RETENTION_SECONDS).exec(), WRITE_TIMEOUT_MS);
+  } catch (error) {
+    console.warn('[chatbot] failed to count a rate-limited request:', error);
+  }
+}
+
+export interface RecordedAnswer {
+  /** 모은 답변 글자. 중간에 끊겼으면 그때까지 보낸 부분 */
+  text: string;
+  /** 첫 글자를 보낸 시각 (ms). 글자가 하나도 나오지 않았으면 null */
+  firstAt: number | null;
+}
+
+/**
+ * 답변 스트림을 그대로 흘려보내면서 글자를 모으고, 스트림이 끝나면 save를 한 번 부른다.
+ *
+ * 끝나는 경우는 셋이다: 답변이 다 나옴, 읽는 쪽이 그만 읽음(cancel), signal이 끊김(방문자가 나감 또는 시간 초과).
+ * 셋 중 먼저 일어난 것에서 한 번만 부른다. signal도 보는 이유는, 연결이 끊긴 뒤에는 스트림을 더 읽어 주는 쪽이 없어서
+ * 스트림만 봐서는 끝난 줄 모를 수 있기 때문이다.
+ *
+ * @returns stream: 방문자에게 보낼 스트림. done: save까지 끝나면 풀리는 Promise (실패하지 않는다).
+ *          답변을 다 보낸 뒤에야 기록을 쓰므로, 방문자는 기록을 기다리지 않는다.
+ */
+export function recordAnswer(
+  source: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  save: (answer: RecordedAnswer) => Promise<void>
+): { stream: ReadableStream<Uint8Array>; done: Promise<void> } {
+  const reader = source.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let firstAt: number | null = null;
+  let ended = false;
+
+  let settle!: () => void;
+  const done = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    signal.removeEventListener('abort', end);
+    save({ text: text + decoder.decode(), firstAt }).then(settle, settle);
+  };
+
+  if (signal.aborted) end();
+  else signal.addEventListener('abort', end, { once: true });
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done: finished } = await reader.read();
+        if (finished) {
+          controller.close();
+          end();
+          return;
+        }
+        if (!ended) {
+          firstAt ??= Date.now();
+          // stream: true — 한글 한 글자(3바이트)가 조각 경계에서 잘려 와도 다음 조각과 이어 붙여 해석한다.
+          text += decoder.decode(value, { stream: true });
+        }
+        controller.enqueue(value);
+      } catch (error) {
+        end();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      end();
+      return reader.cancel(reason).catch(() => {});
+    },
+  });
+
+  return { stream, done };
+}

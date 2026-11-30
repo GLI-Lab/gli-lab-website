@@ -1,4 +1,10 @@
-import { CHAT_LIMITS, type ChatErrorBody, type ChatErrorCode, type ChatMessage } from '@/lib/chat/contract';
+import {
+  CHAT_LIMITS,
+  type ChatErrorBody,
+  type ChatErrorCode,
+  type ChatMessage,
+  type ChatRequestBody,
+} from '@/lib/chat/contract';
 
 /**
  * 챗봇 API를 부르는 브라우저 쪽 코드 (형식은 `src/lib/chat/contract.ts`). 화면과 상태는 모른다.
@@ -46,15 +52,24 @@ export function buildRequestMessages(history: ChatMessage[]): ChatMessage[] {
 }
 
 /**
+ * 대화 하나를 가리키는 임의의 값 (영문·숫자 16자). 서버의 기록에서 같은 대화의 질문들을 묶는 데만 쓴다.
+ * 브라우저에 저장하지 않으므로, 새로고침하거나 대화를 지우면 다음 대화는 다른 값을 받는다.
+ */
+export function newConversationId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
  * 질문을 보내고, 답변을 도착하는 조각 단위로 내놓는다.
  *
- *   for await (const piece of streamChat(endpoint, messages, signal)) { … }
+ *   for await (const piece of streamChat(endpoint, { messages, conversation }, signal)) { … }
  *
  * 실패하면 ChatApiError를 던진다. signal로 끊으면 fetch가 던지는 AbortError가 그대로 나온다.
  */
 export async function* streamChat(
   endpoint: string,
-  messages: ChatMessage[],
+  body: ChatRequestBody,
   signal: AbortSignal
 ): AsyncGenerator<string> {
   let response: Response;
@@ -62,7 +77,7 @@ export async function* streamChat(
     response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify(body),
       signal,
     });
   } catch (error) {
