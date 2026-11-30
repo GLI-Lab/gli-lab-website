@@ -1,0 +1,640 @@
+'use client';
+
+import Link from 'next/link';
+import { useMemo, useState, useTransition } from 'react';
+import { IoChevronDown, IoChevronForward } from 'react-icons/io5';
+
+import {
+  deleteAllChatLogsAction,
+  deleteChatLogDayAction,
+  deleteChatLogEntriesAction,
+} from '@/app/admin/chatbot/actions';
+import { BUTTON_DANGER, BUTTON_PLAIN, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
+import {
+  CHAT_DATASETS,
+  DELETE_ALL_CONFIRM_TEXT,
+  DELETE_ENTRIES_MAX,
+  type ChatAdminData,
+  type ChatAdminDay,
+  type ChatAdminResult,
+  type ChatAdminSettings,
+  type ChatDataset,
+  type ChatLogEntry,
+  type ChatLogStatus,
+} from '@/lib/chatAdminShared';
+
+/**
+ * 관리자 챗봇 화면의 본문 (/admin/chatbot). 날짜를 골라 그날의 질문과 답변을 대화 단위로 읽고, 지운다.
+ * 데이터는 page(서버)가 넘겨 주고, 지우는 일은 서버 액션(`app/admin/chatbot/actions.ts`)이 한다.
+ * 액션이 성공하면 page가 다시 그려져 새 목록이 props로 들어온다.
+ *
+ * 운영 기록과 개발용 기록 중 하나를 골라 본다 (주소의 ?data=). 날짜도 주소에 있다 (?day=). 삭제는 지금 고른 쪽에만 적용된다.
+ *
+ * 삭제는 되돌릴 수 없어서 모두 확인 창을 거친다. 하루치와 전체는 확인 문구를 직접 입력해야 실행된다
+ * (하루치는 그 날짜, 전체는 "전체 삭제". 같은 문구를 서버에서도 다시 확인한다).
+ *
+ * 목록에는 질문만 보이고, 답변은 접혀 있다. 질문을 누르면 그 답변이 펼쳐지고, 다시 누르면 접힌다 (질문 앞의 화살표).
+ * 검색어가 답변에 들어 있으면 그 답변은 처음부터 펼쳐 둔다 (왜 걸렸는지 보이도록). 답변이 없는 기록의 질문은 눌리지 않는다.
+ *
+ * 걸러 보기(실패만, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
+ * 실패한 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
+ */
+
+type StatusFilter = 'all' | 'failed';
+
+type Dialog =
+  | { type: 'entries'; title: string; entries: ChatLogEntry[] }
+  | { type: 'day' }
+  | { type: 'all' };
+
+interface ChatLogAdminProps {
+  data: ChatAdminData;
+  /** 지금 접속한 서버의 챗봇 설정 */
+  settings: ChatAdminSettings;
+}
+
+interface Conversation {
+  key: string;
+  visitor: string;
+  /** 시간순 */
+  entries: ChatLogEntry[];
+}
+
+const DATASET_LABEL: Record<ChatDataset, string> = { production: '운영', development: '개발용' };
+
+/** 답변이 정상으로 끝나지 않은 경우의 표시. 방문자가 멈춘 것은 실패로 보지 않고 회색으로만 알린다 */
+const STATUS_LABEL: Record<Exclude<ChatLogStatus, 'ok'>, string> = {
+  empty: '빈 답변',
+  stopped: '중단됨',
+  timeout: '시간 초과',
+  upstream_error: '모델 호출 실패',
+};
+
+const isFailed = (entry: ChatLogEntry) => entry.status !== 'ok' && entry.status !== 'stopped';
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: '전체' },
+  { value: 'failed', label: '실패만' },
+];
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const pad = (value: number) => String(value).padStart(2, '0');
+
+const formatCount = (count: number) => count.toLocaleString('en-US');
+
+/**
+ * 날짜("2026-11-30")를 "2026.11.30 (월)"처럼 적는다.
+ * Intl이나 toLocaleString을 쓰지 않는다. 서버(Node)와 브라우저의 표기가 조금만 달라도 hydration 경고가 나기 때문이다.
+ */
+function formatDay(day: string): string {
+  const weekday = WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+  return `${day.replaceAll('-', '.')} (${weekday})`;
+}
+
+/** 시각을 한국 시간으로 "08:59:07"처럼 적는다 */
+function formatClock(at: number): string {
+  const kst = new Date(at + KST_OFFSET_MS);
+  return `${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())}:${pad(kst.getUTCSeconds())}`;
+}
+
+const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
+
+/** 방문자 해시의 앞부분. 화면에서 방문자를 구분하는 이름으로 쓴다 */
+const shortVisitor = (visitor: string) => visitor.slice(0, 6) || '알 수 없음';
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const limitedTotal = (day: ChatAdminDay) => day.limited.minute + day.limited.day + day.limited.total;
+
+/**
+ * 기록을 대화 단위로 묶는다. 최근에 질문이 있었던 대화가 앞에 온다.
+ * 대화 id는 위젯이 만든 값이라, 방문자까지 같아야 같은 대화로 본다. id가 없는 요청(위젯을 거치지 않음)은 한 건이 대화 하나다.
+ */
+function groupConversations(entries: ChatLogEntry[]): Conversation[] {
+  const groups = new Map<string, Conversation>();
+  for (const entry of entries) {
+    const key = entry.conversation ? `${entry.visitor}/${entry.conversation}` : `single/${entry.id}`;
+    const group = groups.get(key);
+    if (group) group.entries.push(entry);
+    else groups.set(key, { key, visitor: entry.visitor, entries: [entry] });
+  }
+  const lastAt = (group: Conversation) => group.entries[group.entries.length - 1].at;
+  return [...groups.values()].sort((a, b) => lastAt(b) - lastAt(a));
+}
+
+export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
+  const { dataset, day, days, entries, today, usedToday } = data;
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [query, setQuery] = useState('');
+  const [visitorFilter, setVisitorFilter] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [notice, setNotice] = useState<ChatAdminResult | null>(null);
+  /** 기록 id → 답변을 펼쳤는지. 사용자가 질문을 눌러 바꾼 것만 들어 있고, 없는 기록은 기본 상태를 따른다. 검색어가 바뀌면 비운다 */
+  const [answerToggles, setAnswerToggles] = useState<Record<string, boolean>>({});
+  const [isPending, startTransition] = useTransition();
+
+  const conversations = useMemo(() => groupConversations(entries), [entries]);
+
+  const needle = query.trim().toLowerCase();
+
+  /** 답변을 펼쳐 보일지. 누른 적이 없으면 접혀 있고, 검색어가 답변에 들어 있을 때만 펼쳐 둔다 */
+  const isAnswerOpen = (entry: ChatLogEntry) =>
+    answerToggles[entry.id] ?? (needle !== '' && entry.answer.toLowerCase().includes(needle));
+
+  const toggleAnswer = (entry: ChatLogEntry) =>
+    setAnswerToggles((current) => ({ ...current, [entry.id]: !isAnswerOpen(entry) }));
+
+  const visibleConversations = useMemo(() => {
+    return conversations.filter((conversation) => {
+      if (visitorFilter != null && conversation.visitor !== visitorFilter) return false;
+      return conversation.entries.some(
+        (entry) =>
+          (statusFilter === 'all' || isFailed(entry)) &&
+          (needle === '' || entry.question.toLowerCase().includes(needle) || entry.answer.toLowerCase().includes(needle))
+      );
+    });
+  }, [conversations, statusFilter, needle, visitorFilter]);
+
+  const summary = useMemo(
+    () => ({
+      visitors: new Set(entries.map((entry) => entry.visitor)).size,
+      failed: entries.filter(isFailed).length,
+      stopped: entries.filter((entry) => entry.status === 'stopped').length,
+      firstMs: median(entries.flatMap((entry) => (entry.firstMs == null ? [] : [entry.firstMs]))),
+    }),
+    [entries]
+  );
+
+  const selectedDay = days.find((item) => item.day === day);
+  const selectedLimited = selectedDay?.limited ?? { minute: 0, day: 0, total: 0 };
+  const selectedLimitedTotal = selectedLimited.minute + selectedLimited.day + selectedLimited.total;
+  // 표에는 기록이나 거절이 있는 날만 둔다. 오늘과 지금 펼친 날은 비어 있어도 둔다.
+  const listedDays = days.filter(
+    (item) => item.questions > 0 || limitedTotal(item) > 0 || item.day === today || item.day === day
+  );
+  const totalQuestions = days.reduce((sum, item) => sum + item.questions, 0);
+  const totalLimited = days.reduce((sum, item) => sum + limitedTotal(item), 0);
+  const daysWithData = days.filter((item) => item.questions > 0 || limitedTotal(item) > 0).length;
+  const limitReached = usedToday >= settings.limits.totalPerDay;
+
+  /** 서버 액션을 실행하고 결과를 알린다. 성공하면 열려 있던 확인 창을 닫는다 */
+  const run = (action: () => Promise<ChatAdminResult>) => {
+    startTransition(async () => {
+      try {
+        const result = await action();
+        setNotice(result);
+        if (result.ok) setDialog(null);
+      } catch {
+        setNotice({ ok: false, message: '요청이 거부되었거나 실패했습니다. 페이지를 새로 고쳐 다시 로그인한 뒤 시도하세요.' });
+      }
+    });
+  };
+
+  const hrefFor = (nextDataset: ChatDataset, nextDay?: string) =>
+    `/admin/chatbot/?data=${nextDataset}${nextDay ? `&day=${nextDay}` : ''}`;
+
+  const datasetWarning = (
+    <p className={`mt-2 ${dataset === 'production' ? 'text-red-700' : 'text-gray-600'}`}>
+      {dataset === 'production'
+        ? '운영 데이터입니다. 실제 방문자의 대화 기록이 지워집니다.'
+        : '개발용 데이터입니다. 실제 방문자의 대화 기록은 그대로입니다.'}
+    </p>
+  );
+
+  const statusBadge = (entry: ChatLogEntry) => {
+    if (entry.status === 'ok') return null;
+    const detail =
+      entry.status === 'upstream_error' && entry.upstream != null
+        ? entry.upstream === 0
+          ? ' (연결 실패)'
+          : ` (HTTP ${entry.upstream})`
+        : '';
+    return (
+      <span
+        className={`px-1.5 py-0.5 rounded text-[12px] font-medium ${
+          isFailed(entry) ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600'
+        }`}
+      >
+        {STATUS_LABEL[entry.status]}
+        {detail}
+      </span>
+    );
+  };
+
+  return (
+    <div className="max-w-screen-xl mx-auto px-4 pt-10 text-[15px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-6">
+        <h1 className="text-[26px] font-medium tracking-tight">챗봇 관리</h1>
+        {/* 볼 데이터 고르기. 주소(?data=)가 바뀌면 page가 그쪽 기록을 읽어 다시 그린다. 운영은 빨간색으로 구분한다 */}
+        <nav aria-label="데이터 선택" className="inline-flex border border-gray-300 rounded-lg overflow-hidden text-[14px]">
+          {CHAT_DATASETS.map((value) => {
+            const active = value === dataset;
+            const activeStyle = value === 'production' ? 'bg-red-600 text-white' : 'bg-gray-700 text-white';
+            return (
+              <Link
+                key={value}
+                href={hrefFor(value)}
+                replace
+                scroll={false}
+                prefetch={false}
+                aria-current={active ? 'page' : undefined}
+                className={`px-3 py-1.5 ${active ? activeStyle : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+              >
+                {DATASET_LABEL[value]} 데이터
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+
+      <section aria-label="현재 상태" className="mb-8 border border-gray-200 rounded-lg divide-y divide-gray-100">
+        <dl className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-gray-100">
+          <div className="px-4 py-3">
+            <dt className="text-gray-500 text-[13px] mb-0.5">오늘 사용량 ({DATASET_LABEL[dataset]})</dt>
+            <dd>
+              <span className={`text-[19px] font-medium tabular-nums ${limitReached ? 'text-red-700' : ''}`}>
+                {formatCount(usedToday)}
+              </span>
+              <span className="text-gray-500 tabular-nums"> / {formatCount(settings.limits.totalPerDay)}건</span>
+              <span className="block text-[13px] text-gray-500">
+                {limitReached
+                  ? '하루 한도에 닿아, 지금은 모든 방문자의 질문이 거절됩니다.'
+                  : '거절된 요청도 포함합니다. 오전 9시에 0이 됩니다.'}
+              </span>
+            </dd>
+          </div>
+          <div className="px-4 py-3">
+            <dt className="text-gray-500 text-[13px] mb-0.5">답변 생성 (이 서버)</dt>
+            <dd>
+              <span className={`text-[19px] font-medium ${settings.hasApiKey ? '' : 'text-red-700'}`}>
+                {settings.hasApiKey ? '켜짐' : '꺼짐'}
+              </span>
+              <span className="block text-[13px] text-gray-500 break-all">
+                {settings.hasApiKey
+                  ? [settings.model, settings.host, settings.reasoningEffort && `추론 ${settings.reasoningEffort}`]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'OPENAI_API_KEY가 없어 모든 질문에 "설정되지 않았습니다"라고 답합니다.'}
+              </span>
+            </dd>
+          </div>
+          <div className="px-4 py-3">
+            <dt className="text-gray-500 text-[13px] mb-0.5">사용 한도</dt>
+            <dd className="text-[14px] leading-relaxed">
+              방문자 한 명: 1분 {formatCount(settings.limits.perVisitorPerMinute)}건, 하루{' '}
+              {formatCount(settings.limits.perVisitorPerDay)}건
+              <span className="block">사이트 전체: 하루 {formatCount(settings.limits.totalPerDay)}건</span>
+            </dd>
+          </div>
+          <div className="px-4 py-3">
+            <dt className="text-gray-500 text-[13px] mb-0.5">기록 보관</dt>
+            <dd className="text-[14px] leading-relaxed">
+              {settings.retentionDays}일. 지나면 자동으로 지워집니다.
+              <span className="block text-gray-500">
+                남아 있는 기록: {daysWithData}일치, 질문 {formatCount(totalQuestions)}건
+              </span>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* 실행 결과. 화면 읽기 프로그램에도 알린다 */}
+      <div aria-live="polite" className="min-h-[28px] mb-2">
+        {notice && <p className={notice.ok ? 'text-interactive-primary' : 'text-red-700'}>{notice.message}</p>}
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-[19rem_minmax(0,1fr)] items-start">
+        <section aria-label="날짜별 기록">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h2 className="text-[19px] font-medium">날짜</h2>
+            <button
+              type="button"
+              className={BUTTON_DANGER}
+              disabled={isPending || daysWithData === 0}
+              onClick={() => setDialog({ type: 'all' })}
+            >
+              전체 삭제
+            </button>
+          </div>
+          <div className="border border-gray-200 rounded-lg overflow-hidden">
+            <table className="w-full border-collapse">
+              <thead className="bg-gray-50 text-left text-gray-700 border-b border-gray-200">
+                <tr>
+                  <th scope="col" className="px-3 py-2 font-medium">날짜</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">질문</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">한도 거절</th>
+                </tr>
+              </thead>
+              <tbody>
+                {listedDays.map((item) => {
+                  const active = item.day === day;
+                  return (
+                    <tr
+                      key={item.day}
+                      className={`border-b border-gray-100 last:border-b-0 ${active ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
+                    >
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <Link
+                          href={hrefFor(dataset, item.day)}
+                          replace
+                          scroll={false}
+                          prefetch={false}
+                          aria-current={active ? 'page' : undefined}
+                          className={`tabular-nums hover:text-interactive-primary ${active ? 'font-medium' : 'underline underline-offset-2 decoration-gray-300'}`}
+                        >
+                          {formatDay(item.day)}
+                        </Link>
+                        {item.day === today && <span className="ml-1.5 text-[13px] text-gray-500">오늘</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatCount(item.questions)}</td>
+                      <td className={`px-3 py-2 text-right tabular-nums ${limitedTotal(item) > 0 ? 'text-red-700' : 'text-gray-400'}`}>
+                        {formatCount(limitedTotal(item))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[13px] text-gray-500 leading-relaxed">
+            날짜는 한국 시간 기준입니다. 남아 있는 기록을 모두 합치면 질문 {formatCount(totalQuestions)}건, 한도 거절{' '}
+            {formatCount(totalLimited)}건입니다. 한도에 걸려 거절한 요청은 내용 없이 횟수만 셉니다.
+          </p>
+        </section>
+
+        <section aria-label="선택한 날짜의 기록" className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+            <h2 className="text-[19px] font-medium tabular-nums">
+              {formatDay(day)}
+              {day === today && <span className="ml-2 text-[14px] font-normal text-gray-500">오늘</span>}
+            </h2>
+            <button
+              type="button"
+              className={BUTTON_DANGER}
+              disabled={isPending || (entries.length === 0 && selectedLimitedTotal === 0)}
+              onClick={() => setDialog({ type: 'day' })}
+            >
+              이 날짜 삭제
+            </button>
+          </div>
+          <p className="text-gray-600 mb-3">
+            질문 <span className="font-medium text-gray-900">{formatCount(entries.length)}</span>건 · 대화{' '}
+            <span className="font-medium text-gray-900">{formatCount(conversations.length)}</span>개 · 방문자{' '}
+            <span className="font-medium text-gray-900">{formatCount(summary.visitors)}</span>명
+            {summary.failed > 0 && (
+              <>
+                {' '}· 실패 <span className="font-medium text-red-700">{formatCount(summary.failed)}</span>건
+              </>
+            )}
+            {summary.stopped > 0 && <> · 중단 {formatCount(summary.stopped)}건</>}
+            {summary.firstMs != null && <> · 첫 글자까지 {formatSeconds(summary.firstMs)} (중앙값)</>}
+            {selectedLimitedTotal > 0 && (
+              <span className="block text-red-700">
+                한도 거절 {formatCount(selectedLimitedTotal)}건 (방문자 1분{' '}
+                {formatCount(selectedLimited.minute)} · 방문자 하루 {formatCount(selectedLimited.day)} · 전체 하루{' '}
+                {formatCount(selectedLimited.total)})
+              </span>
+            )}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-3 mb-4">
+            <div className="inline-flex border border-gray-300 rounded-lg overflow-hidden" role="group" aria-label="보기 범위">
+              {STATUS_FILTERS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={statusFilter === value}
+                  onClick={() => setStatusFilter(value)}
+                  className={`px-3 py-1.5 text-[14px] ${statusFilter === value ? 'bg-interactive-primary text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              aria-label="질문과 답변에서 찾기"
+              placeholder="질문·답변에서 찾기"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                // 검색어가 바뀌면 직접 펼치거나 접은 것을 잊고, 새 검색어에 맞는 답변만 펼친 상태에서 다시 시작한다.
+                setAnswerToggles({});
+              }}
+              className="w-56 max-w-full px-3 py-1.5 border border-gray-300 rounded-lg text-[14px] focus:outline-none focus:border-interactive-primary"
+            />
+            {visitorFilter != null && (
+              <button type="button" className={BUTTON_PLAIN} onClick={() => setVisitorFilter(null)}>
+                방문자 <span className="font-mono">{shortVisitor(visitorFilter)}</span>만 보는 중 · 해제
+              </button>
+            )}
+            {visibleConversations.length !== conversations.length && (
+              <span className="text-gray-600">
+                대화 {formatCount(conversations.length)}개 중 {formatCount(visibleConversations.length)}개
+              </span>
+            )}
+          </div>
+
+          {entries.length === 0 ? (
+            <p className="text-gray-500">이 날짜에는 기록이 없습니다.</p>
+          ) : visibleConversations.length === 0 ? (
+            <p className="text-gray-500">조건에 맞는 대화가 없습니다.</p>
+          ) : (
+            <ol className="space-y-4">
+              {visibleConversations.map((conversation) => {
+                const first = conversation.entries[0];
+                const last = conversation.entries[conversation.entries.length - 1];
+                return (
+                  <li key={conversation.key} className="border border-gray-200 rounded-lg overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 bg-gray-50 border-b border-gray-200 text-[14px]">
+                      <span className="tabular-nums font-medium">
+                        {formatClock(first.at)}
+                        {formatClock(last.at) !== formatClock(first.at) && ` – ${formatClock(last.at)}`}
+                      </span>
+                      <button
+                        type="button"
+                        title="이 방문자의 대화만 보기"
+                        aria-pressed={visitorFilter === conversation.visitor}
+                        onClick={() =>
+                          setVisitorFilter(visitorFilter === conversation.visitor ? null : conversation.visitor)
+                        }
+                        className="text-gray-600 hover:text-interactive-primary"
+                      >
+                        방문자 <span className="font-mono">{shortVisitor(conversation.visitor)}</span>
+                      </button>
+                      <span className="text-gray-600">질문 {formatCount(conversation.entries.length)}개</span>
+                      {!first.conversation && <span className="text-gray-500">위젯 밖에서 온 요청</span>}
+                      {conversation.entries.length > 1 && (
+                        <button
+                          type="button"
+                          className={`${BUTTON_DANGER} ml-auto`}
+                          disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
+                          onClick={() =>
+                            setDialog({ type: 'entries', title: '대화 삭제', entries: conversation.entries })
+                          }
+                        >
+                          대화 삭제
+                        </button>
+                      )}
+                    </div>
+                    <ol className="divide-y divide-gray-100">
+                      {conversation.entries.map((entry) => (
+                        <li key={entry.id} className="px-3 py-3">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-[13px] text-gray-500">
+                            <time dateTime={new Date(entry.at).toISOString()} className="tabular-nums">
+                              {formatClock(entry.at)}
+                            </time>
+                            {statusBadge(entry)}
+                            <span className="tabular-nums">
+                              {entry.firstMs != null && `첫 글자 ${formatSeconds(entry.firstMs)} · `}
+                              전체 {formatSeconds(entry.ms)}
+                            </span>
+                            {entry.page && <span className="font-mono break-all">{entry.page}</span>}
+                            {entry.model && <span>{entry.model}</span>}
+                            <button
+                              type="button"
+                              className={`${BUTTON_DANGER} ml-auto`}
+                              disabled={isPending}
+                              onClick={() => setDialog({ type: 'entries', title: '기록 삭제', entries: [entry] })}
+                            >
+                              삭제
+                            </button>
+                          </div>
+                          <dl className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 leading-relaxed">
+                            <dt className="text-gray-500">질문</dt>
+                            <dd className="min-w-0">
+                              {entry.answer ? (
+                                // 질문 자체가 답변을 펼치는 단추다. <button>으로 만들면 글자를 긁어 복사할 수 없는 브라우저가 있어서
+                                // role="button"으로 두고, 글자를 긁은 뒤 떼는 것은 누른 것으로 치지 않는다.
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-expanded={isAnswerOpen(entry)}
+                                  aria-controls={`answer-${entry.id}`}
+                                  onClick={() => {
+                                    if (!window.getSelection()?.toString()) toggleAnswer(entry);
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                                    event.preventDefault();
+                                    toggleAnswer(entry);
+                                  }}
+                                  className="group flex cursor-pointer items-start gap-1.5 rounded font-medium hover:text-interactive-primary
+                                    focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-interactive-primary"
+                                >
+                                  {/* mt: 화살표를 질문 첫 줄의 가운데 높이에 맞춘다 (줄 높이 24px, 아이콘 18px) */}
+                                  <span aria-hidden="true" className="mt-[3px] shrink-0 text-gray-500 group-hover:text-interactive-primary">
+                                    {isAnswerOpen(entry) ? <IoChevronDown size={18} /> : <IoChevronForward size={18} />}
+                                  </span>
+                                  <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
+                                </div>
+                              ) : (
+                                // 답변이 없으면 펼칠 것이 없다. 표시 자리만 비워 다른 질문과 줄을 맞춘다.
+                                <div className="flex items-start gap-1.5 font-medium">
+                                  <span aria-hidden="true" className="w-[18px] shrink-0" />
+                                  <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
+                                </div>
+                              )}
+                            </dd>
+                            {entry.answer && isAnswerOpen(entry) && (
+                              <>
+                                <dt className="text-gray-500">답변</dt>
+                                <dd id={`answer-${entry.id}`} className="min-w-0 whitespace-pre-wrap break-words pl-6 text-gray-800">
+                                  {entry.answer}
+                                </dd>
+                              </>
+                            )}
+                          </dl>
+                        </li>
+                      ))}
+                    </ol>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
+
+      {dialog?.type === 'entries' && (
+        <ConfirmDialog
+          title={dialog.title}
+          confirmLabel="삭제"
+          danger
+          pending={isPending}
+          onClose={() => setDialog(null)}
+          onConfirm={() =>
+            run(() =>
+              deleteChatLogEntriesAction(
+                dataset,
+                day,
+                dialog.entries.map((entry) => entry.id)
+              )
+            )
+          }
+        >
+          <p>
+            {dialog.entries.length > 1 ? (
+              <>
+                이 대화의 질문 <strong>{formatCount(dialog.entries.length)}개</strong>와 그 답변을 지웁니다.
+              </>
+            ) : (
+              '이 질문과 답변을 지웁니다.'
+            )}{' '}
+            되돌릴 수 없습니다.
+          </p>
+          <p className="mt-2 px-3 py-2 bg-gray-50 rounded-md text-gray-700 line-clamp-3 whitespace-pre-wrap break-words">
+            {dialog.entries[0].question}
+          </p>
+          {datasetWarning}
+        </ConfirmDialog>
+      )}
+
+      {dialog?.type === 'day' && (
+        <ConfirmDialog
+          title="하루치 기록 삭제"
+          confirmLabel="이 날짜 삭제"
+          danger
+          pending={isPending}
+          acceptedTexts={[day]}
+          promptText={day}
+          onClose={() => setDialog(null)}
+          onConfirm={(typed) => run(() => deleteChatLogDayAction(dataset, day, typed))}
+        >
+          <p>
+            <strong>{formatDay(day)}</strong>의 기록 <strong>{formatCount(entries.length)}건</strong>과 그날의 한도 거절 횟수를
+            지웁니다. 지금 걸러 보는 조건과 상관없이 그날 기록이 모두 지워지고, 되돌릴 수 없습니다.
+          </p>
+          {datasetWarning}
+        </ConfirmDialog>
+      )}
+
+      {dialog?.type === 'all' && (
+        <ConfirmDialog
+          title="전체 기록 삭제"
+          confirmLabel="전체 삭제"
+          danger
+          pending={isPending}
+          acceptedTexts={[DELETE_ALL_CONFIRM_TEXT]}
+          promptText={DELETE_ALL_CONFIRM_TEXT}
+          onClose={() => setDialog(null)}
+          onConfirm={(typed) => run(() => deleteAllChatLogsAction(dataset, typed))}
+        >
+          <p>
+            남아 있는 기록 <strong>전부</strong>({daysWithData}일치, 질문 {formatCount(totalQuestions)}건)와 한도 거절 횟수를
+            지웁니다. 되돌릴 수 없습니다.
+          </p>
+          <p className="mt-2 text-gray-600">사용 한도를 세는 숫자는 그대로라서, 오늘 남은 한도는 늘어나지 않습니다.</p>
+          {datasetWarning}
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}

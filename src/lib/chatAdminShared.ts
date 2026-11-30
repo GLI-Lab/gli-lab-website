@@ -1,0 +1,73 @@
+/**
+ * 관리자 챗봇 화면(/admin/chatbot)의 서버 코드와 브라우저 코드가 함께 쓰는 타입과 상수.
+ * 브라우저 쪽 컴포넌트가 가져다 쓰므로, 서버 전용 모듈(Redis, next/headers 등)을 여기서 import하면 안 된다.
+ * (`import type`은 괜찮다. 타입만 가져오고 코드는 딸려 오지 않는다.)
+ */
+
+import type { ChatLogEntry, ChatLogStatus } from '@/lib/chat/log';
+import type { RateLimitScope } from '@/lib/chat/rateLimit';
+import type { ChatDataset } from '@/lib/chat/store';
+
+export type { ChatDataset, ChatLogEntry, ChatLogStatus, RateLimitScope };
+
+/** 주소의 ?data= 값으로도 쓴다 */
+export const CHAT_DATASETS: readonly ChatDataset[] = ['production', 'development'];
+
+export function isChatDataset(value: unknown): value is ChatDataset {
+  return value === 'production' || value === 'development';
+}
+
+/** 날짜 형식("2026-11-30")이고 실제로 있는 날짜인지. 주소의 ?day= 값과 삭제 요청을 확인할 때 쓴다 */
+export function isLogDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+/** 기록 id의 형식 (`src/lib/chat/log.ts`의 newLogId가 만든다) */
+export function isLogEntryId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9]{1,16}-[a-z0-9]{1,16}$/.test(value);
+}
+
+/** 전체 기록을 지우려면 확인 창에 이 문구를 직접 입력해야 한다. 하루치를 지울 때는 그 날짜를 입력한다 */
+export const DELETE_ALL_CONFIRM_TEXT = '전체 삭제';
+
+/** 한 번의 요청으로 지울 수 있는 기록 수 (대화 하나를 통째로 지울 때를 넉넉히 덮는다) */
+export const DELETE_ENTRIES_MAX = 200;
+
+/** 날짜 하나의 요약. 날짜는 한국 시간 기준이다 */
+export interface ChatAdminDay {
+  day: string;
+  /** 기록으로 남아 있는 질문 수. 기록을 지우면 줄어든다 */
+  questions: number;
+  /** 한도에 걸려 거절한 요청 수 (걸린 한도별) */
+  limited: Record<RateLimitScope, number>;
+}
+
+export interface ChatAdminData {
+  /** 이 기록이 운영 데이터인지 개발용 데이터인지 */
+  dataset: ChatDataset;
+  /** 오늘 (한국 날짜) */
+  today: string;
+  /** 보관 기간 안의 날짜들. 최근 날짜가 앞 */
+  days: ChatAdminDay[];
+  /** 지금 펼쳐 보는 날짜 */
+  day: string;
+  /** 그 날짜의 기록. 시간순 (오래된 것이 앞) */
+  entries: ChatLogEntry[];
+  /** 사이트 전체 하루 한도에서 지금까지 쓴 건수. 거절된 요청도 포함한다 (UTC 날짜 기준이라 오전 9시에 0이 된다) */
+  usedToday: number;
+}
+
+/** 지금 접속한 서버의 챗봇 설정. 비밀 값(API 키)은 넣지 않고, 있는지만 알린다 */
+export interface ChatAdminSettings {
+  hasApiKey: boolean;
+  model: string;
+  /** 모델 API 서버의 호스트 (예: api.openai.com) */
+  host: string;
+  reasoningEffort: string | null;
+  limits: { perVisitorPerMinute: number; perVisitorPerDay: number; totalPerDay: number };
+  retentionDays: number;
+}
+
+export type ChatAdminResult = { ok: true; message: string } | { ok: false; message: string };
