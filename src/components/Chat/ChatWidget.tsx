@@ -1,5 +1,6 @@
 "use client"
 
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { IoArrowUp, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 
@@ -12,7 +13,7 @@ import { useChat, type UiMessage } from './useChat';
 
 /**
  * 화면 오른쪽 아래의 챗봇. 캐릭터(ChatMascot)를 누르면 대화창이 열린다.
- * `src/app/layout.tsx`에 한 번 넣으면 Next.js가 그리는 모든 페이지에 뜬다.
+ * `src/app/layout.tsx`에 한 번 넣으면 Next.js가 그리는 모든 페이지에 뜬다. 관리자 화면(/admin/ 아래)만 예외다.
  * (next.config.mjs의 rewrites로 가져오는 강의 자료·교수 페이지는 layout을 거치지 않아 뜨지 않는다.)
  *
  * 쌓이는 순서: 캐릭터(말풍선 포함)와 대화창은 130으로, 사이트의 다른 것보다 앞에 온다.
@@ -32,6 +33,10 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
   // ScrollToTop 버튼이 보이면 구석 자리를 내준다.
   const cornerTaken = useScrollToTopVisible();
   const launcherRef = useRef<HTMLButtonElement>(null);
+  // 관리자 화면에서는 띄우지 않는다. 캐릭터가 표 오른쪽 끝의 수정·삭제 버튼을 가리기 때문이다.
+  // 대화는 이 컴포넌트가 계속 들고 있으므로, 다른 페이지로 나가면 하던 대화가 그대로 다시 보인다.
+  const pathname = usePathname();
+  const hidden = pathname === '/admin' || pathname.startsWith('/admin/');
 
   // 캐릭터 그림(책 없는 세트)을 다 받은 뒤에 캐릭터를 그린다 (받는 중에는 아무것도 없다).
   // 그림을 받지 못하면 챗봇을 열 방법이 없어지므로, 그때는 둥근 아이콘 버튼으로 대신한다.
@@ -67,6 +72,8 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
       : last?.role === 'assistant'
         ? 'done'
         : 'listening';
+
+  if (hidden) return null;
 
   return (
     // Esc는 여기서 받는다. 포커스가 대화창 안에 있든 캐릭터에 있든(대화창이 열린 채 캐릭터를 누르면 그리로 옮겨 간다) 닫힌다.
