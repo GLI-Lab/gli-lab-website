@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
 
 import sprite from './mascotSprite.json';
 
@@ -12,13 +12,15 @@ import sprite from './mascotSprite.json';
  *   look      마우스를 바라보는 그림 16방향 (책 없는 것, 책 든 것).         마우스를 처음 움직일 때 받는다
  *   book      책을 들고 바닥에 있는 그림. 대화창이 열려 있을 때 쓴다.       대화창을 열려고 할 때 받는다 (마우스를 올림·포커스·열기)
  *   flight    책을 물고 나는 그림. 대화창을 열고 닫는 순간에 쓴다.          book과 함께 받는다
- *   air       책 없이 공중에 있는 그림 (왼쪽·오른쪽을 보는 제자리 비행, 좌우 비행). 캐릭터에 마우스를 올릴 때나 끌기 시작할 때 받는다
+ *   air       책 없이 공중에 있는 그림 (왼쪽·오른쪽을 보는 제자리 비행, 좌우 비행). 넓은 화면에서는 페이지가 한가해지면 미리 받는다
+ *             (가끔 혼자 날아서 옮겨 가는 데 쓴다). 좁은 화면에서는 끌기 시작할 때 받는다
  * 책은 대화창을 열고 닫을 때만 생기고 없어진다. 열려 있는 동안에는 어떤 대화 상태에서도 책을 들고 있다.
  * 프레임 원본(public/chat-mascot-frames)을 바꿨으면 `node scripts/build-chat-mascot.js`로 그림과 mascotSprite.json을 다시 만든다.
  * 어느 상황에 어느 프레임을 쓰는지는 public/chat-mascot-frames/README.md에도 표로 적어 두었다. 여기를 고치면 그 표도 고친다.
  *
  * 대화창이 닫혀 있을 때, 바닥에서 (original 세트)
  *   서 있다가(idle) 가끔 눈을 깜빡이고, 가끔 걷거나(running-left/right. 좁은 화면에서는 덜 걷는다) 두리번거리거나(waiting)
+ *   넓은 화면에서는 가끔 걷는 대신 낮게 날아서 옮겨 간다 (air 세트의 left/right. 평균 1분 반에 한 번쯤).
  *   손을 흔들거나(waving) 뛴다(jumping). 처음 나타날 때와 캐릭터에 마우스를 올렸을 때도 손을 흔든다.
  *   마우스를 올리면 멈추는 것은 움직이는 것을 누르기 어렵지 않게 하기 위해서다.
  *   서 있는 동안 마우스가 움직이면 그쪽을 10초쯤 바라본다 (look 세트). 계속 쳐다보지는 않는다: 10초가 지나면 다시 앞을 보고,
@@ -41,6 +43,8 @@ import sprite from './mascotSprite.json';
  *   가끔 그 둘레의 가까운 곳으로 날아가(left/right) 다시 떠 있는다.
  *   바닥 가까이에 놓으면 내려앉아(original/jumping의 프레임) 다시 걸어 다닌다.
  *   손가락으로도 끌 수 있다. 그래서 캐릭터 위에서 시작한 터치로는 페이지가 스크롤되지 않는다 (캐릭터를 받는 겹의 touch-none).
+ *   키보드로도 옮길 수 있다: 캐릭터에 포커스를 두고 방향키를 누르고 있으면 그쪽으로 간다. 바닥에서 좌우는 걷고, 위로 올리면 날갯짓하며 뜬다.
+ *   키를 떼면 끌다 놓았을 때와 같다 (공중이면 그 자리에 머물고, 바닥 가까이면 내려앉는다).
  *
  * 대화창이 열려 있을 때 (자리로 돌아와 대화 상태를 보여 준다, book 세트)
  *   listening  질문을 기다림          → idle (가끔 눈을 깜빡이거나 두리번거림(waiting2). 마우스가 움직이면 그쪽을 10초쯤 바라봄)
@@ -118,6 +122,11 @@ const RETURN_SPEED = 240;
  */
 const WALK_SHARE = 0.6;
 const WALK_SHARE_NARROW = 0.36;
+/**
+ * 그 걷는 몫 가운데, 걷는 대신 낮게 날아서 옮겨 가는 비율. 넓은 화면에서만 한다 (평균 1분 반에 한 번쯤. 걷기는 14초에 한 번쯤이 된다).
+ * 좁은 화면에서는 날지 않는다: 움직임이 커서 어수선하고, 나는 그림(air)을 미리 받지도 않는다.
+ */
+const FLY_SHARE = 0.1;
 /** 이보다 좁으면 좁은 화면이다. 캐릭터 크기를 바꾸는 기준(Tailwind의 sm)과 같다. */
 const NARROW_BELOW_PX = 640;
 /** 자리에서 왼쪽으로 걸어 나가는 최대 거리: 화면 폭의 이 비율과 ROAM_MAX_PX 중 작은 쪽 */
@@ -144,6 +153,17 @@ const DRAG_START_TOUCH_PX = 10;
 const TOUCH_CLICK_MS = 400;
 /** 끌 때 화면 가장자리에서 띄우는 여백(px) */
 const DRAG_EDGE_PX = 8;
+/** 방향키로 옮기는 빠르기(px/초) */
+const KEY_SPEED = 320;
+/** 방향키를 모두 떼고 이만큼(ms) 지나면 놓은 것으로 본다. 키를 톡톡 끊어 눌러도 그 사이에 떨어지지 않게 조금 기다린다. */
+const KEY_RELEASE_MS = 300;
+/** 방향키마다 가는 쪽: [x, lift]. x는 왼쪽이 +, lift는 위가 +다. */
+const KEY_MOVES: Record<string, readonly [number, number]> = {
+  ArrowLeft: [1, 0],
+  ArrowRight: [-1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1],
+};
 /** 끌려가는 동안 보는 쪽을 바꾸려면 마우스가 반대쪽으로 이만큼(px)은 되돌아가야 한다 (손이 떨리는 것으로는 돌아보지 않는다). */
 const DRAG_TURN_PX = 16;
 /** 공중에 떠 있는 동안 마우스가 캐릭터 가운데에서 좌우로 이만큼(px)은 벗어나 있어야 그쪽을 본다 (가운데 근처에서 휙휙 돌아보지 않는다). */
@@ -283,6 +303,7 @@ export default function ChatMascot({ open, mood, onToggle, buttonRef, greeting, 
   const bubbleRef = useRef<HTMLSpanElement>(null);
   const bubbleTextRef = useRef<HTMLSpanElement>(null);
   const engineRef = useRef<ReturnType<typeof createEngine> | null>(null);
+  const hintId = useId();
 
   useEffect(() => {
     const button = buttonRef.current;
@@ -323,8 +344,8 @@ export default function ChatMascot({ open, mood, onToggle, buttonRef, greeting, 
       onClick={onToggle}
       aria-expanded={open}
       aria-label={open ? 'Close chat' : 'Open chat'}
-      className={`fixed bottom-0 right-[var(--chat-seat,1.5rem)] z-[130] pointer-events-none h-[71.5px] w-[66px] select-none rounded-2xl will-change-transform
-        focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary
+      aria-describedby={open ? undefined : hintId}
+      className={`fixed bottom-0 right-[var(--chat-seat,1.5rem)] z-[130] group/mascot pointer-events-none h-[71.5px] w-[66px] select-none rounded-2xl outline-none will-change-transform
         sm:bottom-2 sm:h-[97.5px] sm:w-[90px]`}
     >
       {/*
@@ -334,6 +355,19 @@ export default function ChatMascot({ open, mood, onToggle, buttonRef, greeting, 
         좁은 화면(손가락)에서는 버튼 상자 그대로다 (누르는 곳은 넉넉한 편이 낫다).
       */}
       <span className="pointer-events-auto absolute inset-0 touch-none sm:inset-x-[12.5%] sm:bottom-[5%] sm:top-[10%]" />
+      {/* 화면 낭독기에 읽어 주는 설명 (화면에는 보이지 않는다). 버튼 이름(aria-label)처럼 영어로 둔다. */}
+      <span id={hintId} className="sr-only">
+        Use the arrow keys to move the mascot.
+      </span>
+      {/*
+        키보드 포커스 표시: 발 밑의 옅은 초록 그림자. 키보드로 포커스를 주었거나 방향키로 옮기는 동안(:focus-visible) 보인다.
+        네모난 포커스 테두리 대신 쓴다 (outline-none). 캐릭터 그림보다 먼저 두어 그 뒤에 깔린다.
+      */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-[1%] left-1/2 h-[13%] w-[70%] -translate-x-1/2 rounded-[50%] bg-brand-primary/50 opacity-0 blur-[3px]
+          transition-opacity duration-150 group-focus-visible/mascot:opacity-100 motion-reduce:transition-none"
+      />
       <span
         aria-hidden="true"
         className="relative block h-full w-full"
@@ -387,6 +421,33 @@ export default function ChatMascot({ open, mood, onToggle, buttonRef, greeting, 
 
 const random = (min: number, max: number) => min + Math.random() * (max - min);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * 페이지를 다 받고 브라우저가 한가해졌을 때 run을 부른다. 돌려주는 함수를 부르면 (아직 부르지 않았으면) 취소한다.
+ * 첫 화면에 필요한 것들과 겹치지 않게, 급하지 않은 그림을 미리 받는 데 쓴다.
+ */
+function whenPageIdle(run: () => void): () => void {
+  let cancelled = false;
+  let idleId = 0;
+  let timerId = 0;
+  const call = () => {
+    if (!cancelled) run();
+  };
+  const wait = () => {
+    if (cancelled) return;
+    // requestIdleCallback이 없는 브라우저(Safari)에서는 조금 기다렸다가 부른다.
+    if (typeof window.requestIdleCallback === 'function') idleId = window.requestIdleCallback(call, { timeout: 4000 });
+    else timerId = window.setTimeout(call, 1500);
+  };
+  if (document.readyState === 'complete') wait();
+  else window.addEventListener('load', wait, { once: true });
+  return () => {
+    cancelled = true;
+    window.removeEventListener('load', wait);
+    if (idleId) window.cancelIdleCallback(idleId);
+    window.clearTimeout(timerId);
+  };
+}
 
 /** 날아가는 길 하나: 어디서 어디로, 얼마 동안. arc는 가운데에서 더 떠오르는 높이다. */
 interface FlightPath {
@@ -463,6 +524,13 @@ function createEngine(
   let falling = false;
   let fallSpeed = 0;
   let suppressClick = false;
+
+  // 키보드로 옮기기: 누르고 있는 방향키, 옮기는 중인지, 방향키를 모두 뗀 뒤 지난 시간(ms), 지금 보여 주는 모습
+  // 옮기는 동안에는 dragging도 켜 둔다 (끌려가는 것과 같은 상태: 혼자 움직이지 않고, 마우스를 올려도 반응하지 않는다).
+  const heldKeys = new Set<string>();
+  let steering = false;
+  let steerIdle = 0;
+  let steerPose: 'air' | 'held' | 'left' | 'right' | 'stand' | null = null;
 
   // 공중에서 보는 쪽. 끌려가는 동안에는 끄는 쪽이고, 떠 있는 동안에는 마우스가 있는 쪽이다.
   let facing: Side = 'left';
@@ -687,12 +755,15 @@ function createEngine(
 
   function act() {
     const pick = Math.random();
-    if (pick < (window.innerWidth < NARROW_BELOW_PX ? WALK_SHARE_NARROW : WALK_SHARE)) {
+    const narrow = window.innerWidth < NARROW_BELOW_PX;
+    if (pick < (narrow ? WALK_SHARE_NARROW : WALK_SHARE)) {
       const limit = roamLimit();
       // 지금 자리에서 너무 가까운 곳은 고르지 않는다 (제자리걸음처럼 보인다).
       let target = random(0, limit);
       if (Math.abs(target - x) < 60) target = x > limit / 2 ? 0 : limit;
-      moveTo(target, WALK_SPEED, rest);
+      // 넓은 화면에서는 가끔 걷는 대신 책 없이 낮게 날아서 간다 (나는 그림을 받아 두었을 때). 바닥에서 바닥으로 난다.
+      if (!narrow && ready.air && pick < FLY_SHARE) flyTo(false, target, 0, rest);
+      else moveTo(target, WALK_SPEED, rest);
     } else if (pick < WALK_SHARE) {
       play(original('idle'), 1, rest); // 좁은 화면: 걷는 대신 눈만 깜빡인다.
     } else if (pick < 0.76) {
@@ -788,7 +859,9 @@ function createEngine(
         if (destroyed) return;
         layers[sheet].style.backgroundImage = `url(${image.src})`;
         ready[sheet] = true;
-        if (sheet === 'air' && dragging) {
+        if (sheet === 'air' && steering) {
+          steerPose = null; // 키보드로 옮기는 중이다. 다음 프레임에 steer가 모습을 다시 정한다.
+        } else if (sheet === 'air' && dragging) {
           // 멈춘 그림으로 끌려가고 있었다. 이제 날갯짓한다.
           floatInAir();
         } else if (open && awaitingFlight) {
@@ -892,8 +965,8 @@ function createEngine(
   }
 
   // ------------------------------------------------------------ 끌기 (마우스나 손가락으로. 대화창이 닫혀 있을 때)
-  /** 끌기 시작: 하던 것을 멈추고 날갯짓하며 끌려간다. 끌 수 있는 범위는 캐릭터가 화면 안에 다 보이는 데까지다. */
-  function startDrag(pointerId: number) {
+  /** 붙든다 (마우스·손가락으로 끌기 시작하거나, 키보드로 옮기기 시작한다): 하던 것을 멈춘다. 옮길 수 있는 범위는 캐릭터가 화면 안에 다 보이는 데까지다. */
+  function grab() {
     bounds = room();
     dragging = true;
     falling = false;
@@ -902,7 +975,12 @@ function createEngine(
     flyingBack = false; // 날아 돌아가던 중에 잡혔다.
     hideBubble();
     clear();
-    load('air'); // 터치 기기는 끌기 시작할 때 처음 받는다 (마우스는 올릴 때 이미 받기 시작했다).
+    load('air'); // 터치 기기와 키보드는 여기서 처음 받는다 (마우스는 올릴 때 이미 받기 시작했다).
+  }
+
+  /** 끌기 시작: 날갯짓하며 끌려간다. */
+  function startDrag(pointerId: number) {
+    grab();
     if (ready.air) floatInAir();
     else hold(original('jumping'), HELD_FRAME); // air를 아직 받지 못했다. 받으면 load가 날갯짓으로 바꾼다.
     button.style.cursor = 'grabbing';
@@ -928,6 +1006,62 @@ function createEngine(
       fall();
     } else {
       land();
+    }
+  }
+
+  // ------------------------------------------------------------ 키보드로 옮기기 (대화창이 닫혀 있을 때)
+  /** 방향키를 누르고 있는 동안 그쪽으로 간다 (루프가 부른다). 바닥에서는 걷고, 떠 있으면 날갯짓한다. */
+  function steer(dt: number) {
+    let dx = 0;
+    let dy = 0;
+    for (const key of heldKeys) {
+      dx += KEY_MOVES[key][0];
+      dy += KEY_MOVES[key][1];
+    }
+    if (dx === 0 && dy === 0) {
+      steerIdle += dt;
+      if (steerIdle >= KEY_RELEASE_MS) {
+        endSteer();
+        return;
+      }
+    } else {
+      steerIdle = 0;
+    }
+    const step = (KEY_SPEED * dt) / 1000;
+    x = clamp(x + dx * step, bounds.minX, bounds.maxX);
+    lift = clamp(lift + dy * step, 0, bounds.maxLift);
+    if (dx !== 0) facing = dx > 0 ? 'left' : 'right';
+
+    // 모습은 바뀔 때만 바꾼다 (프레임마다 다시 시작하지 않게).
+    const pose = lift > 0 ? (ready.air ? 'air' : 'held') : dx > 0 ? 'left' : dx < 0 ? 'right' : 'stand';
+    if (pose === steerPose) return;
+    steerPose = pose;
+    if (pose === 'air') floatInAir(); // 보는 쪽은 루프의 face가 facing에 맞춘다.
+    else if (pose === 'held') hold(original('jumping'), HELD_FRAME); // air를 아직 받지 못했다.
+    else if (pose === 'stand') stand('original');
+    else play(original(pose === 'left' ? 'running-left' : 'running-right'), Infinity);
+  }
+
+  function startSteer() {
+    grab();
+    steering = true;
+    steerIdle = 0;
+    steerPose = null;
+  }
+
+  /** 방향키를 뗐다 (또는 포커스를 잃었다). 끌다 놓았을 때와 같다: 공중이면 그 자리에 머물고, 바닥 가까이면 내려앉는다. */
+  function endSteer() {
+    steering = false;
+    heldKeys.clear();
+    dragging = false;
+    clear();
+    if (lift <= 0) {
+      settle(); // 바닥에서 걸어 옮긴 것이다. 내려앉는 모습 없이 그대로 선다.
+    } else if (ready.air && lift >= minAirLift()) {
+      anchor = { x, lift };
+      settle();
+    } else {
+      fall();
     }
   }
 
@@ -1039,7 +1173,11 @@ function createEngine(
       return;
     }
     // 공중에 있거나 날아가는 중이면 그대로 둔다 (화면에서의 위치가 그대로다. 내려앉으면 settle이 맞춘다).
-    if (falling || lift > 0 || path) return;
+    if (falling || lift > 0 || path) {
+      // 다만 바닥으로 날아가던 곳이 버튼 자리가 됐으면 새 자리까지만 간다.
+      if (path && !anchor && path.toLift <= 0 && path.toX < 0) path.toX = 0;
+      return;
+    }
     if (targetX !== null) {
       if (targetX < 0) targetX = 0; // 걸어가던 곳이 버튼 자리가 됐다. 새 자리까지만 간다.
       return;
@@ -1060,13 +1198,16 @@ function createEngine(
     if (open !== wasOpen) hideBubble();
 
     // 끌려가는 중에 (키보드로) 열고 닫았으면 놓은 것으로 본다. 떨어지는 중이면 내려앉은 뒤에 settle이 맞춘다.
-    if (dragging && open !== wasOpen) release();
+    if (steering && open !== wasOpen) endSteer();
+    else if (dragging && open !== wasOpen) release();
     if (dragging || falling) {
       draw();
       return;
     }
 
     if (open && !wasOpen) {
+      // 혼자 날아서 옮겨 가던 중에 열렸으면, 닫았을 때 가려던 곳으로 돌아가게 한다 (날던 중이라 서 있던 자리가 없다).
+      if (path && !flyingBack && !anchor && path.toLift <= 0) returnX = path.toX;
       loadForChat();
       clear();
       comeHome();
@@ -1201,6 +1342,7 @@ function createEngine(
       showBubble();
     }
 
+    if (steering) steer(dt);
     gaze(now);
     face();
     draw();
@@ -1275,6 +1417,7 @@ function createEngine(
   const onPointerDown = (event: PointerEvent) => {
     // 마우스는 왼쪽 단추, 터치는 첫 손가락만. 말풍선을 누른 것은 끌기가 아니다 (누르면 대화창이 열린다).
     if (!event.isPrimary || event.button !== 0 || open || still || bubble.contains(event.target as Node)) return;
+    if (steering) endSteer();
     press = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, x, lift };
   };
   const onPointerMove = (event: PointerEvent) => {
@@ -1332,7 +1475,25 @@ function createEngine(
 
   button.addEventListener('pointerover', onOver);
   button.addEventListener('pointerout', onOut);
+  // 키보드로 옮기기: 버튼에 포커스가 있을 때 방향키. 대화창이 열려 있을 때와 움직이지 않는 모드에서는 하지 않는다.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!(event.key in KEY_MOVES) || open || still || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault(); // 방향키로 페이지가 스크롤되지 않게 한다.
+    if (press) return; // 마우스·손가락으로 누르고 있는 중이다.
+    heldKeys.add(event.key);
+    if (!steering) startSteer();
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    heldKeys.delete(event.key);
+  };
+  const onBlur = () => {
+    if (steering) endSteer();
+  };
+
   button.addEventListener('focus', loadForChat);
+  button.addEventListener('keydown', onKeyDown);
+  button.addEventListener('keyup', onKeyUp);
+  button.addEventListener('blur', onBlur);
   button.addEventListener('pointerdown', onPointerDown);
   button.addEventListener('click', onClick);
   window.addEventListener('pointermove', onPointerMove);
@@ -1343,12 +1504,15 @@ function createEngine(
   // 처음 나타날 때 손을 흔들고 말풍선을 띄운다. 그 뒤로 돌아다닌다.
   // (이 예약이 지워지는 것은 그사이에 마우스를 올리거나 끌거나 대화창을 열었을 때뿐이고, 그때마다 말풍선의 다음 때가 정해진다.)
   draw();
+  let cancelPreload = () => {};
   if (!still) {
     after(HELLO_DELAY_MS, () => {
       showBubble();
       play(original('waving'), 2, rest);
     });
     handle = requestAnimationFrame(tick);
+    // 넓은 화면에서는 가끔 혼자 날아서 옮겨 간다. 그때 쓸 그림을 페이지가 한가해지면 미리 받아 둔다 (좁은 화면에서는 끌 때 받는다).
+    if (window.innerWidth >= NARROW_BELOW_PX) cancelPreload = whenPageIdle(() => load('air'));
   }
 
   return {
@@ -1357,11 +1521,15 @@ function createEngine(
     destroy() {
       destroyed = true;
       cancelAnimationFrame(handle);
+      cancelPreload();
       delete bubble.dataset.shown;
       delete bubble.dataset.below;
       button.removeEventListener('pointerover', onOver);
       button.removeEventListener('pointerout', onOut);
       button.removeEventListener('focus', loadForChat);
+      button.removeEventListener('keydown', onKeyDown);
+      button.removeEventListener('keyup', onKeyUp);
+      button.removeEventListener('blur', onBlur);
       button.removeEventListener('pointerdown', onPointerDown);
       button.removeEventListener('click', onClick);
       window.removeEventListener('pointermove', onPointerMove);
