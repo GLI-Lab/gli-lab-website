@@ -275,7 +275,7 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
             placeholder={t.placeholder}
             aria-label={t.placeholder}
             // min-w-0: 입력칸은 기본 폭(20글자)보다 좁아지지 않으려 해서, 좁은 화면에서 보내기 버튼을 대화창 밖으로 밀어낸다 (Firefox에서 확인).
-            className="min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
+            className="min-w-0 flex-1 resize-none bg-transparent py-0.5 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
             style={{ maxHeight: INPUT_MAX_HEIGHT }}
           />
           {/* key를 달리해 두 버튼을 서로 다른 요소로 그린다. 같은 요소를 고쳐 쓰면 배경색이 바뀌는 과정이 잠깐 보인다. */}
@@ -286,9 +286,9 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
               onClick={stop}
               aria-label={t.stop}
               title={t.stop}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-text-primary text-white transition hover:bg-black"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-text-primary text-white transition hover:bg-black"
             >
-              <IoStop size={14} />
+              <IoStop size={13} />
             </button>
           ) : (
             <button
@@ -297,10 +297,10 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
               disabled={!draft.trim()}
               aria-label={t.send}
               title={t.send}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-white transition
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-white transition
                 hover:bg-interactive-hover disabled:bg-interactive-disabled"
             >
-              <IoArrowUp size={18} />
+              <IoArrowUp size={16} />
             </button>
           )}
         </div>
