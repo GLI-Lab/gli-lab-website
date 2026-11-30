@@ -44,12 +44,16 @@ function toEntry(value: unknown): ChatLogEntry | null {
 
   const text = (field: unknown) => (typeof field === 'string' ? field : '');
   const status = STATUSES.includes(raw.status as ChatLogStatus) ? (raw.status as ChatLogStatus) : 'ok';
+  const place = raw.place && typeof raw.place === 'object' ? (raw.place as Record<string, unknown>) : null;
   return {
     id: raw.id,
     at: raw.at,
     visitor: text(raw.visitor),
     conversation: text(raw.conversation),
     page: text(raw.page),
+    ...(place
+      ? { place: { country: text(place.country), region: text(place.region), city: text(place.city), postal: text(place.postal) } }
+      : {}),
     model: text(raw.model),
     status,
     ...(typeof raw.upstream === 'number' ? { upstream: raw.upstream } : {}),

@@ -6,7 +6,7 @@ import {
   type ChatErrorCode,
   type ChatMessage,
 } from './contract';
-import { countLimited, newLogId, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
+import { countLimited, newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
 import { visitorId } from './store';
@@ -79,6 +79,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
       visitor,
       conversation,
       page: refererPath(request),
+      place: readPlace(request),
       model: config.model,
       question: messages[messages.length - 1].content,
       inputChars: messages.reduce((sum, message) => sum + message.content.length, 0),

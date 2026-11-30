@@ -120,6 +120,20 @@ function describeEntry(entry: ChatLogEntry): string {
     .join(' · ');
 }
 
+/** 한국의 지역 코드(ISO 3166-2:KR의 뒷부분) → 이름. 숫자만으로는 알아보기 어려워서 풀어 쓴다. 다른 나라는 코드를 그대로 보여 준다 */
+const KOREA_REGIONS: Record<string, string> = {
+  '11': '서울', '26': '부산', '27': '대구', '28': '인천', '29': '광주', '30': '대전', '31': '울산', '50': '세종',
+  '41': '경기', '42': '강원', '43': '충북', '44': '충남', '45': '전북', '46': '전남', '47': '경북', '48': '경남', '49': '제주',
+};
+
+/** 대화 머리줄에 보여 줄 위치: "나라 · 지역 · 도시". 값이 없는 칸은 건너뛴다. 위치가 없는 기록이면 빈 문자열 */
+function describePlace(entry: ChatLogEntry | undefined): string {
+  const place = entry?.place;
+  if (!place) return '';
+  const region = place.country === 'KR' ? (KOREA_REGIONS[place.region] ?? place.region) : place.region;
+  return [place.country, region, place.city].filter(Boolean).join(' · ');
+}
+
 /** 방문자 해시의 앞부분. 화면에서 방문자를 구분하는 이름으로 쓴다 */
 const shortVisitor = (visitor: string) => visitor.slice(0, 6) || '알 수 없음';
 
@@ -482,6 +496,9 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               {visibleConversations.map((conversation) => {
                 const first = conversation.entries[0];
                 const last = conversation.entries[conversation.entries.length - 1];
+                // 위치는 대화 안에서 위치가 남아 있는 첫 기록의 것을 쓴다 (한 대화는 같은 방문자라 위치도 같다).
+                const placed = conversation.entries.find((entry) => entry.place);
+                const place = describePlace(placed);
                 return (
                   <li key={conversation.key} className="border border-gray-200 rounded-lg">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-t-lg px-3 py-1.5 bg-gray-50 border-b border-gray-200 text-[14px]">
@@ -502,14 +519,25 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                       </button>
                       <span className="text-gray-600">질문 {formatCount(conversation.entries.length)}개</span>
                       {!first.conversation && <span className="text-gray-500">위젯 밖에서 온 요청</span>}
-                      <button
-                        type="button"
-                        className={`${LIST_DELETE_BUTTON} ml-auto`}
-                        disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
-                        onClick={() => setDialog({ type: 'entries', target: 'conversation', entries: conversation.entries })}
-                      >
-                        대화 삭제
-                      </button>
+                      <span className="ml-auto flex items-center gap-3">
+                        {/* 대략의 위치 (나라 · 지역 · 도시). IP로 추정한 값이다. 마우스를 올리면 우편번호가 뜬다. */}
+                        {place && (
+                          <span
+                            className="text-gray-600"
+                            title={placed?.place?.postal ? `우편번호 ${placed.place.postal} (IP로 추정한 위치)` : 'IP로 추정한 위치'}
+                          >
+                            {place}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={LIST_DELETE_BUTTON}
+                          disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
+                          onClick={() => setDialog({ type: 'entries', target: 'conversation', entries: conversation.entries })}
+                        >
+                          대화 삭제
+                        </button>
+                      </span>
                     </div>
                     <ol className="divide-y divide-gray-100">
                       {conversation.entries.map((entry) => {

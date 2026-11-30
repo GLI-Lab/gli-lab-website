@@ -12,6 +12,8 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset 
  *     요청을 쏟아붓는 것만으로 저장소를 채울 수 있기 때문이다.
  *   - 형식이 틀린 요청과 API 키가 없어 거절한 요청은 남기지 않는다.
  *   - IP는 남기지 않는다. 방문자는 한도를 셀 때와 같은 해시 값으로만 구분한다 (store.ts).
+ *   - 대략의 위치(나라, 지역, 도시, 우편번호)는 남긴다. 호스팅(Vercel)이 IP로 추정해 요청 헤더에 넣어 주는 값이고,
+ *     로컬 개발 서버에는 그 헤더가 없어서, 화면 확인용 표본("KR, 11, localhost")이 대신 들어간다.
  *
  * 저장 형태 (날짜는 한국 시간 기준. 관리자가 "어제의 대화"를 한국 날짜로 찾기 때문이다)
  *   - `<prefix>:log:<날짜>`      해시. 필드 = 기록 id, 값 = ChatLogEntry. 한 건만 골라 지울 수 있게 해시로 둔다.
@@ -48,6 +50,8 @@ export interface ChatLogEntry {
   conversation: string;
   /** 질문할 때 보고 있던 페이지의 경로 (Referer 헤더에서 읽는다). 알 수 없으면 빈 문자열 */
   page: string;
+  /** 대략의 위치 (readPlace). 위치를 남기기 전의 기록에는 없다 */
+  place?: ChatLogPlace;
   model: string;
   status: ChatLogStatus;
   /** status가 'upstream_error'일 때 모델 API가 돌려준 HTTP 상태. 연결 자체가 안 됐으면 0 */
@@ -61,6 +65,54 @@ export interface ChatLogEntry {
   /** 끝날 때까지 걸린 시간 (ms) */
   ms: number;
 }
+
+/**
+ * 방문자의 대략의 위치. IP로 추정한 값이라 틀릴 수 있다 (휴대폰 데이터는 통신사 기준이라 도시가 어긋나기도 한다).
+ * 알 수 없는 칸은 빈 문자열이다.
+ */
+export interface ChatLogPlace {
+  /** 나라. 두 글자 코드 (예: KR) */
+  country: string;
+  /** 나라 안의 지역. ISO 3166-2의 뒷부분 (예: 서울은 11) */
+  region: string;
+  /** 도시 이름. IP 대역에 따라 시 이름일 때도, 구 이름일 때도 있다 (예: Seoul, Gwangjin-gu) */
+  city: string;
+  /** 우편번호 (예: 05029) */
+  postal: string;
+}
+
+/**
+ * 요청 헤더에서 대략의 위치를 읽는다. Vercel이 붙이는 `x-vercel-ip-*` 헤더를 쓴다.
+ * 헤더가 하나도 없으면 undefined (기록에 칸을 만들지 않는다). 로컬 개발 서버에서만 표본 값을 대신 돌려준다.
+ * 다른 호스팅으로 옮기면 그쪽이 주는 헤더 이름으로 바꾼다.
+ */
+export function readPlace(request: Request): ChatLogPlace | undefined {
+  const read = (name: string, maxLength: number) => {
+    const raw = request.headers.get(name)?.trim() ?? '';
+    let value = raw;
+    try {
+      // 도시 이름은 영문이 아닌 글자가 %XX로 실려 온다 (예: S%C3%A3o%20Paulo).
+      value = decodeURIComponent(raw);
+    } catch {
+      // 풀 수 없는 값이면 온 그대로 둔다.
+    }
+    // 화면에 그대로 보여 줄 값이라 줄바꿈 같은 제어 문자는 빼고, 길이를 묶는다.
+    return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, maxLength);
+  };
+  const place: ChatLogPlace = {
+    country: read('x-vercel-ip-country', 8),
+    region: read('x-vercel-ip-country-region', 16),
+    city: read('x-vercel-ip-city', 80),
+    postal: read('x-vercel-ip-postal-code', 16),
+  };
+  if (place.country || place.region || place.city || place.postal) return place;
+  // 로컬 개발 서버에는 위치 헤더가 없다. 관리자 화면에서 위치 표시를 확인할 수 있게 표본 값을 남긴다.
+  // 도시가 localhost라 실제 값과 구분되고, 개발용 데이터에만 쌓인다.
+  return CURRENT_DATASET === 'development' ? DEV_SAMPLE_PLACE : undefined;
+}
+
+/** 로컬 개발 서버에서 위치 헤더가 없을 때 대신 남기는 표본 */
+const DEV_SAMPLE_PLACE: ChatLogPlace = { country: 'KR', region: '11', city: 'localhost', postal: '' };
 
 const RETENTION_SECONDS = 60 * 60 * 24 * CHAT_LOG_RETENTION_DAYS;
 
