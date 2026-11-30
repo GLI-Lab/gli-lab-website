@@ -519,7 +519,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
   ko: {
     title: 'GLI Lab 챗봇',
     greeting: '안녕하세요!\n궁금한 것을 물어보세요.',
-    intro: '안녕하세요! 궁금한 것을 물어보세요.\n아직 연구실 자료가 연결되어 있지 않아, 연구실에 대한 답변은 정확하지 않을 수 있습니다.',
+    intro: '안녕하세요! 궁금한 것을 물어보세요.\n연구실 자료는 아직 구성원 정보만 연결되어 있어, 그 밖의 연구실 질문에는 답변이 정확하지 않을 수 있습니다.',
     placeholder: '메시지를 입력하세요',
     usageDetail: (used, limit) => `오늘 보낸 질문 ${used}건, 하루 한도 ${limit}건`,
     send: '보내기',
@@ -538,7 +538,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
   en: {
     title: 'GLI Lab Assistant',
     greeting: 'Hello!\nAsk me anything.',
-    intro: 'Hello! Ask me anything.\nI am not connected to the lab’s materials yet, so my answers about the lab may be inaccurate.',
+    intro: 'Hello! Ask me anything.\nOnly the lab’s member list is connected so far, so my answers about other lab matters may be inaccurate.',
     placeholder: 'Type a message',
     usageDetail: (used, limit) => `${used} of ${limit} questions used today`,
     send: 'Send',

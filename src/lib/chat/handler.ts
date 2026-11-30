@@ -18,6 +18,11 @@ export interface ChatHandlerOptions {
    * (`src/app/api/chat/route.ts`). 계속 떠 있는 서버라면 넘기지 않아도 기록이 남는다.
    */
   waitUntil?: (work: Promise<unknown>) => void;
+  /**
+   * 모델에 "확인된 사실"로 알려 줄 연구실 정보 (글). 지시문 뒤에 붙는다 (config.ts의 buildSystemPrompt).
+   * 이 폴더는 사이트의 자료를 직접 읽지 않으므로, 부르는 쪽이 만들어 넘긴다. 넘기지 않으면 연구실 정보 없이 답한다.
+   */
+  labInformation?: string | null;
 }
 
 /**
@@ -88,7 +93,8 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   try {
     // 방문자가 창을 닫으면(request.signal) 모델 호출도 끊는다.
     const signal = AbortSignal.any([request.signal, timeout]);
-    const answer = recordAnswer(await streamChatCompletion(config, messages, signal), signal, ({ text, firstAt }) =>
+    const upstream = await streamChatCompletion(config, messages, signal, options.labInformation ?? null);
+    const answer = recordAnswer(upstream, signal, ({ text, firstAt }) =>
       log({
         status: interruption() ?? (text.trim() ? 'ok' : 'empty'),
         answer: text,

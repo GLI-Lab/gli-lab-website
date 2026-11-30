@@ -14,8 +14,8 @@
  * API를 옮길 수 있게 지키는 규칙
  *   - 이 폴더(src/lib/chat) 안의 파일은 폴더 밖의 코드(`@/…`)와 `next/*`를 가져오지 않는다.
  *   - 화면은 이 폴더에서 이 파일만 가져온다. 나머지(handler.ts 등)는 서버 전용이다.
- *   - 사이트와 맞닿는 곳은 세 군데뿐이다: `src/app/api/chat/route.ts`(API 연결), `src/app/layout.tsx`(위젯 배치),
- *     `src/lib/chatAdmin.ts`(관리자 화면이 대화 기록을 읽고 지운다).
+ *   - 사이트와 맞닿는 곳은 세 군데뿐이다: `src/app/api/chat/route.ts`(API 연결. 챗봇에 알려 줄 연구실 정보도 여기서 넘긴다),
+ *     `src/app/layout.tsx`(위젯 배치), `src/lib/chatAdmin.ts`(관리자 화면이 대화 기록을 읽고 지운다).
  *
  * 옮길 때 할 일
  *   1. 이 폴더를 새 프로젝트로 복사하고, 그쪽 서버의 POST 경로에 handleChatRequest를 연결한다.
