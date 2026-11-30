@@ -43,7 +43,7 @@ import {
 type StatusFilter = 'all' | 'failed';
 
 type Dialog =
-  | { type: 'entries'; title: string; entries: ChatLogEntry[] }
+  | { type: 'entries'; target: 'entry' | 'conversation'; entries: ChatLogEntry[] }
   | { type: 'day' }
   | { type: 'all' };
 
@@ -471,18 +471,14 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                       </button>
                       <span className="text-gray-600">질문 {formatCount(conversation.entries.length)}개</span>
                       {!first.conversation && <span className="text-gray-500">위젯 밖에서 온 요청</span>}
-                      {conversation.entries.length > 1 && (
-                        <button
-                          type="button"
-                          className={`${BUTTON_DANGER} ml-auto`}
-                          disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
-                          onClick={() =>
-                            setDialog({ type: 'entries', title: '대화 삭제', entries: conversation.entries })
-                          }
-                        >
-                          대화 삭제
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`${BUTTON_DANGER} ml-auto`}
+                        disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
+                        onClick={() => setDialog({ type: 'entries', target: 'conversation', entries: conversation.entries })}
+                      >
+                        대화 삭제
+                      </button>
                     </div>
                     <ol className="divide-y divide-gray-100">
                       {conversation.entries.map((entry) => (
@@ -502,7 +498,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                               type="button"
                               className={`${BUTTON_DANGER} ml-auto`}
                               disabled={isPending}
-                              onClick={() => setDialog({ type: 'entries', title: '기록 삭제', entries: [entry] })}
+                              onClick={() => setDialog({ type: 'entries', target: 'entry', entries: [entry] })}
                             >
                               삭제
                             </button>
@@ -565,7 +561,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
 
       {dialog?.type === 'entries' && (
         <ConfirmDialog
-          title={dialog.title}
+          title={dialog.target === 'conversation' ? '대화 삭제' : '기록 삭제'}
           confirmLabel="삭제"
           danger
           pending={isPending}
@@ -581,7 +577,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
           }
         >
           <p>
-            {dialog.entries.length > 1 ? (
+            {dialog.target === 'conversation' ? (
               <>
                 이 대화의 질문 <strong>{formatCount(dialog.entries.length)}개</strong>와 그 답변을 지웁니다.
               </>
