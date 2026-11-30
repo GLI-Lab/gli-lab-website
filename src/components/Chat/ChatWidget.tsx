@@ -219,7 +219,7 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
           const list = event.currentTarget;
           stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
         }}
-        className="flex-1 space-y-3 overflow-y-auto overscroll-contain bg-background-secondary px-3 py-4"
+        className="flex-1 space-y-2 overflow-y-auto overscroll-contain bg-background-secondary px-3 py-4"
       >
         <Bubble role="assistant">{t.intro}</Bubble>
         {chat.messages.map((message) => (
@@ -309,7 +309,7 @@ function Bubble({ role, children }: { role: UiMessage['role']; children: React.R
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${
+        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-1.5 text-[14.5px] leading-snug ${
           isUser
             ? 'rounded-br-md bg-brand-primary text-white'
             : 'rounded-bl-md border border-border-primary bg-white text-text-primary'
