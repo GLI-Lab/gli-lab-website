@@ -2,14 +2,14 @@
 
 import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
-import { IoChevronDown, IoChevronForward } from 'react-icons/io5';
+import { IoChevronDown, IoChevronForward, IoFunnel } from 'react-icons/io5';
 
 import {
   deleteAllChatLogsAction,
   deleteChatLogDayAction,
   deleteChatLogEntriesAction,
 } from '@/app/admin/chatbot/actions';
-import { BUTTON_DANGER, BUTTON_PLAIN, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
+import { BUTTON_DANGER, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
 import {
   CHAT_DATASETS,
   DELETE_ALL_CONFIRM_TEXT,
@@ -33,8 +33,12 @@ import {
  * 삭제는 되돌릴 수 없어서 모두 확인 창을 거친다. 하루치와 전체는 확인 문구를 직접 입력해야 실행된다
  * (하루치는 그 날짜, 전체는 "전체 삭제". 같은 문구를 서버에서도 다시 확인한다).
  *
- * 목록에는 질문만 보이고, 답변은 접혀 있다. 질문을 누르면 그 답변이 펼쳐지고, 다시 누르면 접힌다 (질문 앞의 화살표).
- * 검색어가 답변에 들어 있으면 그 답변은 처음부터 펼쳐 둔다 (왜 걸렸는지 보이도록). 답변이 없는 기록의 질문은 눌리지 않는다.
+ * 목록에는 기록 한 건이 한 줄이다: 질문이 도착한 시각, 질문, (정상으로 끝나지 않았으면) 표시, 삭제.
+ * 질문을 누르면 그 아래에 답변이 펼쳐지고, 다시 누르면 접힌다 (질문 앞의 화살표).
+ *   - 답변 앞의 시각은 답변이 나오기 시작한 때다. 답변 아래에 부가 정보(첫 글자까지 걸린 시간, 전체 시간, 페이지, 모델)가 한 줄 붙는다.
+ *   - 같은 부가 정보가 질문의 시각에 마우스를 올려도 뜬다. 터치 화면에는 올리는 동작이 없으므로 펼쳐서 본다.
+ *   - 답변이 없는 기록(실패 등)도 펼칠 수 있고, 그때는 부가 정보만 나온다.
+ * 검색어가 답변에 들어 있으면 그 답변은 처음부터 펼쳐 둔다 (왜 걸렸는지 보이도록).
  *
  * 걸러 보기(실패만, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
  * 실패한 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
@@ -59,6 +63,10 @@ interface Conversation {
   /** 시간순 */
   entries: ChatLogEntry[];
 }
+
+/** 대화 목록 안의 삭제 버튼. 목록을 촘촘하게 보이려고 공용 버튼(BUTTON_DANGER)보다 작게 둔다 */
+const LIST_DELETE_BUTTON =
+  'px-2 py-0.5 rounded-md border border-red-300 text-[13px] leading-4 text-red-700 transition-colors hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed';
 
 const DATASET_LABEL: Record<ChatDataset, string> = { production: '운영', development: '개발용' };
 
@@ -99,6 +107,18 @@ function formatClock(at: number): string {
 }
 
 const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
+
+/** 기록 한 건의 부가 정보 한 줄: 첫 글자까지 걸린 시간, 전체 시간, 질문할 때 보던 페이지, 모델 */
+function describeEntry(entry: ChatLogEntry): string {
+  return [
+    entry.firstMs != null && `첫 글자까지 ${formatSeconds(entry.firstMs)}`,
+    `전체 ${formatSeconds(entry.ms)}`,
+    entry.page && `페이지 ${entry.page}`,
+    entry.model,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 /** 방문자 해시의 앞부분. 화면에서 방문자를 구분하는 이름으로 쓴다 */
 const shortVisitor = (visitor: string) => visitor.slice(0, 6) || '알 수 없음';
@@ -430,9 +450,20 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               }}
               className="w-56 max-w-full px-3 py-1.5 border border-gray-300 rounded-lg text-[14px] focus:outline-none focus:border-interactive-primary"
             />
+            {/* 한 방문자의 대화만 보는 중이라는 표시. 누르면 해제한다. */}
             {visitorFilter != null && (
-              <button type="button" className={BUTTON_PLAIN} onClick={() => setVisitorFilter(null)}>
-                방문자 <span className="font-mono">{shortVisitor(visitorFilter)}</span>만 보는 중 · 해제
+              <button
+                type="button"
+                title="이 방문자의 대화만 보는 중입니다. 누르면 해제합니다."
+                onClick={() => setVisitorFilter(null)}
+                // h-[35px]: 옆의 검색칸과 높이를 맞춘다 (고정폭 글자가 섞여 있어 줄 높이만으로는 2px 커진다)
+                className="inline-flex h-[35px] items-center gap-1.5 rounded-lg border border-interactive-primary px-2.5 text-[14px] text-interactive-primary transition-colors hover:bg-gray-100"
+              >
+                <IoFunnel aria-hidden="true" size={13} />
+                <span>
+                  방문자 <span className="font-mono">{shortVisitor(visitorFilter)}</span>
+                </span>
+                <span className="sr-only">만 보는 중. 누르면 해제</span>
               </button>
             )}
             {visibleConversations.length !== conversations.length && (
@@ -447,13 +478,13 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
           ) : visibleConversations.length === 0 ? (
             <p className="text-gray-500">조건에 맞는 대화가 없습니다.</p>
           ) : (
-            <ol className="space-y-4">
+            <ol className="space-y-2.5">
               {visibleConversations.map((conversation) => {
                 const first = conversation.entries[0];
                 const last = conversation.entries[conversation.entries.length - 1];
                 return (
-                  <li key={conversation.key} className="border border-gray-200 rounded-lg overflow-hidden">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 bg-gray-50 border-b border-gray-200 text-[14px]">
+                  <li key={conversation.key} className="border border-gray-200 rounded-lg">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-t-lg px-3 py-1.5 bg-gray-50 border-b border-gray-200 text-[14px]">
                       <span className="tabular-nums font-medium">
                         {formatClock(first.at)}
                         {formatClock(last.at) !== formatClock(first.at) && ` – ${formatClock(last.at)}`}
@@ -473,7 +504,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                       {!first.conversation && <span className="text-gray-500">위젯 밖에서 온 요청</span>}
                       <button
                         type="button"
-                        className={`${BUTTON_DANGER} ml-auto`}
+                        className={`${LIST_DELETE_BUTTON} ml-auto`}
                         disabled={isPending || conversation.entries.length > DELETE_ENTRIES_MAX}
                         onClick={() => setDialog({ type: 'entries', target: 'conversation', entries: conversation.entries })}
                       >
@@ -481,75 +512,78 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                       </button>
                     </div>
                     <ol className="divide-y divide-gray-100">
-                      {conversation.entries.map((entry) => (
-                        <li key={entry.id} className="px-3 py-3">
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-[13px] text-gray-500">
-                            <time dateTime={new Date(entry.at).toISOString()} className="tabular-nums">
-                              {formatClock(entry.at)}
-                            </time>
-                            {statusBadge(entry)}
-                            <span className="tabular-nums">
-                              {entry.firstMs != null && `첫 글자 ${formatSeconds(entry.firstMs)} · `}
-                              전체 {formatSeconds(entry.ms)}
+                      {conversation.entries.map((entry) => {
+                        const open = isAnswerOpen(entry);
+                        const details = describeEntry(entry);
+                        return (
+                          // 한 줄에 시각 · 질문 · 삭제. 펼치면 그 아래에 답변이 시작된 시각 · 답변과 부가 정보가 온다.
+                          <li
+                            key={entry.id}
+                            className="grid grid-cols-[4rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 px-3 py-1.5 leading-normal"
+                          >
+                            {/* 질문이 도착한 시각. 마우스를 올리면 부가 정보가 뜬다 (펼친 답변 아래에도 같은 내용이 있어, 터치 화면에서는 펼쳐서 본다). */}
+                            <span className="group/time relative cursor-help text-[13px] leading-[22.5px] tabular-nums text-gray-500">
+                              <time dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time>
+                              <span
+                                role="tooltip"
+                                className="pointer-events-none absolute left-0 top-full z-20 mt-0.5 hidden whitespace-nowrap rounded-md bg-gray-900 px-2 py-1 text-[12px] leading-normal text-white shadow-lg group-hover/time:block"
+                              >
+                                {details}
+                              </span>
                             </span>
-                            {entry.page && <span className="font-mono break-all">{entry.page}</span>}
-                            {entry.model && <span>{entry.model}</span>}
+                            <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5">
+                              {/* 질문 자체가 펼치는 단추다. 누르다가 글자가 긁혀 선택되지 않게 한다 (select-none). */}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={open}
+                                aria-controls={`answer-${entry.id}`}
+                                onClick={() => toggleAnswer(entry)}
+                                onKeyDown={(event) => {
+                                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                                  event.preventDefault();
+                                  toggleAnswer(entry);
+                                }}
+                                className="group flex min-w-0 cursor-pointer select-none items-start gap-1.5 rounded font-medium hover:text-interactive-primary
+                                  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-interactive-primary"
+                              >
+                                {/* mt: 화살표를 질문 첫 줄의 가운데 높이에 맞춘다 (줄 높이 22.5px, 아이콘 14px) */}
+                                <span aria-hidden="true" className="mt-1 shrink-0 text-gray-500 group-hover:text-interactive-primary">
+                                  {open ? <IoChevronDown size={14} /> : <IoChevronForward size={14} />}
+                                </span>
+                                <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
+                              </div>
+                              {statusBadge(entry)}
+                            </div>
                             <button
                               type="button"
-                              className={`${BUTTON_DANGER} ml-auto`}
+                              className={LIST_DELETE_BUTTON}
                               disabled={isPending}
                               onClick={() => setDialog({ type: 'entries', target: 'entry', entries: [entry] })}
                             >
                               삭제
                             </button>
-                          </div>
-                          <dl className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 leading-relaxed">
-                            <dt className="text-gray-500">질문</dt>
-                            <dd className="min-w-0">
-                              {entry.answer ? (
-                                // 질문 자체가 답변을 펼치는 단추다. <button>으로 만들면 글자를 긁어 복사할 수 없는 브라우저가 있어서
-                                // role="button"으로 두고, 글자를 긁은 뒤 떼는 것은 누른 것으로 치지 않는다.
-                                <div
-                                  role="button"
-                                  tabIndex={0}
-                                  aria-expanded={isAnswerOpen(entry)}
-                                  aria-controls={`answer-${entry.id}`}
-                                  onClick={() => {
-                                    if (!window.getSelection()?.toString()) toggleAnswer(entry);
-                                  }}
-                                  onKeyDown={(event) => {
-                                    if (event.key !== 'Enter' && event.key !== ' ') return;
-                                    event.preventDefault();
-                                    toggleAnswer(entry);
-                                  }}
-                                  className="group flex cursor-pointer items-start gap-1.5 rounded font-medium hover:text-interactive-primary
-                                    focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-interactive-primary"
-                                >
-                                  {/* mt: 화살표를 질문 첫 줄의 가운데 높이에 맞춘다 (줄 높이 24px, 아이콘 18px) */}
-                                  <span aria-hidden="true" className="mt-[3px] shrink-0 text-gray-500 group-hover:text-interactive-primary">
-                                    {isAnswerOpen(entry) ? <IoChevronDown size={18} /> : <IoChevronForward size={18} />}
-                                  </span>
-                                  <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
-                                </div>
-                              ) : (
-                                // 답변이 없으면 펼칠 것이 없다. 표시 자리만 비워 다른 질문과 줄을 맞춘다.
-                                <div className="flex items-start gap-1.5 font-medium">
-                                  <span aria-hidden="true" className="w-[18px] shrink-0" />
-                                  <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
-                                </div>
-                              )}
-                            </dd>
-                            {entry.answer && isAnswerOpen(entry) && (
+                            {open && (
                               <>
-                                <dt className="text-gray-500">답변</dt>
-                                <dd id={`answer-${entry.id}`} className="min-w-0 whitespace-pre-wrap break-words pl-6 text-gray-800">
-                                  {entry.answer}
-                                </dd>
+                                {/* 답변이 나오기 시작한 시각. 글자가 한 번도 나오지 않았으면 비워 둔다. */}
+                                <span className="text-[13px] leading-[22.5px] tabular-nums text-gray-400">
+                                  {entry.answer && entry.firstMs != null && (
+                                    <time dateTime={new Date(entry.at + entry.firstMs).toISOString()}>
+                                      {formatClock(entry.at + entry.firstMs)}
+                                    </time>
+                                  )}
+                                </span>
+                                {/* pl-5: 질문 글자와 같은 자리에서 시작한다 (화살표 14px + 틈 6px) */}
+                                <div id={`answer-${entry.id}`} className="col-span-2 min-w-0 pl-5">
+                                  {entry.answer && <p className="whitespace-pre-wrap break-words text-gray-800">{entry.answer}</p>}
+                                  {/* 답변 바로 아래에 붙으면 답변의 마지막 줄처럼 보여서, 답변이 있을 때는 조금 띄운다 */}
+                                  <p className={`text-[13px] text-gray-500 ${entry.answer ? 'mt-1.5' : ''}`}>{details}</p>
+                                </div>
                               </>
                             )}
-                          </dl>
-                        </li>
-                      ))}
+                          </li>
+                        );
+                      })}
                     </ol>
                   </li>
                 );
