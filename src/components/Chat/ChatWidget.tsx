@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { IoArrowUp, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT } from '@/lib/chat/contract';
@@ -24,10 +24,16 @@ import { useChat, type UiMessage } from './useChat';
  * 화면이 메인 커버(1600px)보다 넉넉히 넓으면 화면 오른쪽 끝을 따라가지 않고 커버 바로 오른쪽에 선다. ScrollToTop 버튼도 같다
  * (`src/lib/cornerInset.ts`).
  *
+ * 넓은 화면에서는 대화창의 왼쪽·위쪽 가장자리(또는 왼쪽 위 모서리)를 끌어 크기를 키울 수 있다. 기본 크기의 두 배까지,
+ * 그리고 화면에 들어가는 만큼까지다. 대화창이 오른쪽 아래에 붙어 있어서 왼쪽과 위로만 늘어난다. 바꾼 크기는 창을 닫았다 열어도 남고,
+ * 새로고침하면 기본 크기로 돌아간다.
+ *
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
  */
 export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpoint?: string }) {
   const [open, setOpen] = useState(false);
+  // 사용자가 끌어서 바꾼 대화창 크기(px). 바꾼 적이 없으면 null이고 기본 크기를 쓴다. 창을 닫아도 남도록 여기서 든다.
+  const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   // 대화는 여기서 들고 있어서, 창을 닫았다 열어도 남아 있다.
   const chat = useChat(endpoint);
   // ScrollToTop 버튼이 보이면 구석 자리를 내준다.
@@ -79,12 +85,15 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
     // Esc는 여기서 받는다. 포커스가 대화창 안에 있든 캐릭터에 있든(대화창이 열린 채 캐릭터를 누르면 그리로 옮겨 간다) 닫힌다.
     <div
       className="print:hidden [--chat-beside:4.375rem] sm:[--chat-beside:4.625rem]"
-      style={cornerTaken ? SEAT_BESIDE_BUTTON : SEAT_IN_CORNER}
+      style={{
+        ...(cornerTaken ? SEAT_BESIDE_BUTTON : SEAT_IN_CORNER),
+        ...(panelSize && ({ '--chat-w': `${panelSize.w}px`, '--chat-h': `${panelSize.h}px` } as CSSProperties)),
+      }}
       onKeyDown={(event) => {
         if (open && event.key === 'Escape') close();
       }}
     >
-      {open && <ChatPanel chat={chat} onClose={close} />}
+      {open && <ChatPanel chat={chat} onClose={close} onResize={setPanelSize} />}
       {/* mascot이 ready가 되는 것은 브라우저에서 그림을 받은 뒤다. 그래서 여기서는 브라우저 언어를 읽어도 된다 (pickStrings). */}
       {mascot === 'ready' && (
         <ChatMascot
@@ -127,6 +136,22 @@ const CORNER_RIGHT = `calc(${CORNER_INSET} + 1.5rem)`;
 const SEAT_IN_CORNER = { '--chat-right': CORNER_RIGHT, '--chat-seat': CORNER_RIGHT } as CSSProperties;
 const SEAT_BESIDE_BUTTON = { '--chat-right': CORNER_RIGHT, '--chat-seat': `calc(${CORNER_INSET} + var(--chat-beside, 4.625rem))` } as CSSProperties;
 
+/** 사용자가 끌어서 정한 대화창 크기 (px) */
+interface PanelSize {
+  w: number;
+  h: number;
+}
+
+/**
+ * 넓은 화면에서 대화창의 기본 크기(rem)와, 끌어서 키울 수 있는 최대 배율.
+ * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (23.5rem, 34rem).
+ */
+const PANEL_WIDTH_REM = 23.5;
+const PANEL_HEIGHT_REM = 34;
+const PANEL_MAX_SCALE = 2;
+
+type ResizeEdge = 'left' | 'top' | 'corner';
+
 /** 입력칸이 늘어나는 최대 높이(px). 넘으면 입력칸 안에서 스크롤된다. */
 const INPUT_MAX_HEIGHT = 120;
 
@@ -134,7 +159,16 @@ const INPUT_MAX_HEIGHT = 120;
  * 대화창. 버튼을 눌러야 그려지므로 서버에서는 그려지지 않는다.
  * 그래서 브라우저 언어(navigator.language)를 바로 읽어도 서버·브라우저 결과가 어긋날 일이 없다.
  */
-function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClose: () => void }) {
+function ChatPanel({
+  chat,
+  onClose,
+  onResize,
+}: {
+  chat: ReturnType<typeof useChat>;
+  onClose: () => void;
+  /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
+  onResize: (size: PanelSize) => void;
+}) {
   const [t] = useState(pickStrings);
   const [draft, setDraft] = useState('');
   const { usage } = chat;
@@ -180,6 +214,76 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
     chat.stop();
   };
 
+  // ---- 크기 조절. 대화창이 오른쪽 아래에 붙어 있으므로, 왼쪽으로 끈 만큼 폭이, 위로 끈 만큼 높이가 늘어난다.
+  /** 끄는 중의 정보: 어느 가장자리인지, 끌기 시작한 곳과 그때의 크기, 넘지 못하는 최소·최대 크기 */
+  const resizeRef = useRef<{
+    edge: ResizeEdge;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+    min: PanelSize;
+    max: PanelSize;
+  } | null>(null);
+
+  const startResize = (edge: ResizeEdge) => (event: ReactPointerEvent<HTMLDivElement>) => {
+    const panel = panelRef.current;
+    if (!panel || event.button !== 0) return;
+    event.preventDefault(); // 끄는 동안 글자가 선택되지 않게 한다.
+    // 포인터를 손잡이에 붙잡아 둔다. 빠르게 끌어 손잡이를 벗어나도 계속 따라오고, 커서 모양도 유지된다.
+    event.currentTarget.setPointerCapture(event.pointerId);
+
+    const rect = panel.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    // 화면에 들어가는 한도: 위쪽에 2rem, 왼쪽에 0.75rem을 남긴다 (대화창 className의 높이·최대 폭과 같은 값).
+    const roomAbove = rect.bottom - 2 * rem;
+    const roomLeft = rect.right - 0.75 * rem;
+    const baseW = PANEL_WIDTH_REM * rem;
+    const baseH = Math.min(PANEL_HEIGHT_REM * rem, roomAbove);
+    resizeRef.current = {
+      edge,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startW: rect.width,
+      startH: rect.height,
+      min: { w: baseW, h: baseH },
+      max: {
+        w: Math.max(baseW, Math.min(baseW * PANEL_MAX_SCALE, roomLeft)),
+        h: Math.max(baseH, Math.min(PANEL_HEIGHT_REM * rem * PANEL_MAX_SCALE, roomAbove)),
+      },
+    };
+  };
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+    onResize({
+      w: drag.edge === 'top' ? drag.startW : clamp(drag.startW + drag.startX - event.clientX, drag.min.w, drag.max.w),
+      h: drag.edge === 'left' ? drag.startH : clamp(drag.startH + drag.startY - event.clientY, drag.min.h, drag.max.h),
+    });
+    // 맨 아래를 보고 있었다면 높이가 바뀐 뒤에도 맨 아래에 붙여 둔다.
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (list && stickToBottom.current) list.scrollTop = list.scrollHeight;
+    });
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (resizeRef.current?.pointerId === event.pointerId) resizeRef.current = null;
+  };
+
+  /** 손잡이 셋이 함께 쓰는 속성. 넓은 화면에서만 보이고(sm:block), 화면 읽기 프로그램에는 알리지 않는다. */
+  const resizeHandle = (edge: ResizeEdge) => ({
+    'aria-hidden': true,
+    onPointerDown: startResize(edge),
+    onPointerMove: moveResize,
+    onPointerUp: endResize,
+    onPointerCancel: endResize,
+  });
+
   return (
     // tabIndex={-1}: 대화 내용처럼 포커스를 받지 않는 곳을 눌러도 포커스가 창 안에 남아 Esc로 닫을 수 있다 (Esc는 ChatWidget이 받는다).
     <section
@@ -191,8 +295,15 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
       // 높이는 화면에서 그만큼과 위쪽 틈을 뺀 값까지.
       className="fixed bottom-[4.875rem] left-3 right-3 z-[130] flex h-[min(34rem,calc(100dvh_-_6.625rem))] flex-col overflow-hidden
         rounded-2xl border border-border-primary bg-white shadow-2xl outline-none animate-fade-up [animation-duration:200ms] motion-reduce:animate-none
-        sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(34rem,calc(100dvh_-_9.125rem))] sm:w-[23.5rem]"
+        sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(var(--chat-h,34rem),calc(100dvh_-_9.125rem))]
+        sm:w-[var(--chat-w,23.5rem)] sm:max-w-[calc(100vw_-_var(--chat-right,1.5rem)_-_0.75rem)]"
     >
+      {/* 크기 조절 손잡이: 왼쪽 가장자리(폭), 위쪽 가장자리(높이), 왼쪽 위 모서리(둘 다). 마우스를 올리면 옅게 표시된다.
+          위쪽 손잡이의 두께(4px)는 머리말의 위 여백과 같아서 머리말의 버튼을 가리지 않는다. */}
+      <div {...resizeHandle('left')} className="absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-ew-resize touch-none transition-colors hover:bg-brand-primary/30 sm:block" />
+      <div {...resizeHandle('top')} className="absolute inset-x-0 top-0 z-10 hidden h-1 cursor-ns-resize touch-none transition-colors hover:bg-white/40 sm:block" />
+      {/* 모서리는 둥글게 깎여 있어(16px) 바깥쪽 귀퉁이는 눌리지 않는다. 그 안쪽까지 덮도록 20px로 둔다. */}
+      <div {...resizeHandle('corner')} className="absolute left-0 top-0 z-20 hidden h-5 w-5 cursor-nwse-resize touch-none sm:block" />
       <header className="flex items-center justify-between gap-2 bg-brand-primary py-1 pl-4 pr-2 text-white">
         {/* 아주 좁은 화면(320px)에서 사용량 표시까지 한 줄에 들어가지 않으면, 줄을 바꾸지 않고 제목 끝을 줄인다. */}
         <h2 className="min-w-0 truncate text-[15.5px] font-semibold">{t.title}</h2>
@@ -241,7 +352,10 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
           const list = event.currentTarget;
           stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
         }}
-        className="flex-1 space-y-2 overflow-y-auto overscroll-contain bg-background-secondary px-3 py-4"
+        // 스크롤바를 얇게: scrollbar-width는 Firefox와 요즘 Chrome이, ::-webkit-scrollbar는 Safari가 따른다.
+        className="flex-1 space-y-2 overflow-y-auto overscroll-contain bg-background-secondary px-3 py-4
+          [scrollbar-color:#d1d5db_transparent] [scrollbar-width:thin]
+          [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 [&::-webkit-scrollbar]:w-1.5"
       >
         <Bubble role="assistant">{t.intro}</Bubble>
         {chat.messages.map((message) => (
