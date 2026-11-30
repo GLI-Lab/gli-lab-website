@@ -58,6 +58,30 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
     };
   }, []);
 
+  // 좁은 화면(폰)에서는 대화창이 화면을 거의 다 덮는다. 열려 있는 동안 뒤의 페이지가 손가락을 따라 움직이지 않게 스크롤을 잠근다.
+  // 사이트의 다른 모달(갤러리, 프로필)과 같은 방법이다. 잠그기 전의 값을 기억했다가 그대로 되돌려, 모달 위에서 열고 닫아도 모달의 잠금을 풀지 않는다.
+  useEffect(() => {
+    if (!open || hidden) return;
+    const narrow = window.matchMedia(`(max-width: ${SCROLL_LOCK_BELOW_PX - 1}px)`);
+    let previous: string | null = null;
+    const sync = () => {
+      if (narrow.matches && previous === null) {
+        previous = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+      } else if (!narrow.matches && previous !== null) {
+        document.body.style.overflow = previous;
+        previous = null;
+      }
+    };
+    sync();
+    // 화면을 돌리거나 창 폭을 바꿔 넓은 화면이 되면 잠금을 푼다.
+    narrow.addEventListener('change', sync);
+    return () => {
+      narrow.removeEventListener('change', sync);
+      if (previous !== null) document.body.style.overflow = previous;
+    };
+  }, [open, hidden]);
+
   const toggle = () => setOpen((value) => !value);
   const close = () => {
     setOpen(false);
@@ -135,6 +159,9 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
 const CORNER_RIGHT = `calc(${CORNER_INSET} + 1.5rem)`;
 const SEAT_IN_CORNER = { '--chat-right': CORNER_RIGHT, '--chat-seat': CORNER_RIGHT } as CSSProperties;
 const SEAT_BESIDE_BUTTON = { '--chat-right': CORNER_RIGHT, '--chat-seat': `calc(${CORNER_INSET} + var(--chat-beside, 4.625rem))` } as CSSProperties;
+
+/** 이 폭(px)보다 좁은 화면에서는 대화창이 열린 동안 뒤의 페이지 스크롤을 잠근다. 대화창이 화면 폭에 맞춰지는 기준(sm)과 같다. */
+const SCROLL_LOCK_BELOW_PX = 640;
 
 /** 사용자가 끌어서 정한 대화창 크기 (px) */
 interface PanelSize {
