@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 
 import {
   editViewCountAction,
@@ -9,8 +9,8 @@ import {
   resetViewCountAction,
   undoViewChangeAction,
 } from '@/app/admin/views/actions';
+import { BUTTON_DANGER, BUTTON_PLAIN, BUTTON_PRIMARY, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
 import {
-  matchesConfirmText,
   RESET_ALL_CONFIRM_TEXT,
   VIEW_COUNT_MAX,
   VIEW_DATASETS,
@@ -90,12 +90,6 @@ function formatTime(at: number): string {
 const isKnown = (row: ViewAdminRow) => row.sections.length > 0;
 const displayName = (row: ViewAdminRow) => (isKnown(row) ? `${row.nameKo} (${row.nameEn})` : row.id);
 const sectionLabel = (row: ViewAdminRow) => row.sections.map((section) => SECTION_LABEL[section]).join(' · ');
-
-const BUTTON = 'px-2.5 py-1 rounded-md border text-[14px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
-const BUTTON_PLAIN = `${BUTTON} border-gray-300 text-gray-700 hover:bg-gray-100`;
-const BUTTON_PRIMARY = `${BUTTON} border-interactive-primary bg-interactive-primary text-white hover:opacity-90`;
-const BUTTON_DANGER = `${BUTTON} border-red-300 text-red-700 hover:bg-red-50`;
-const BUTTON_DANGER_SOLID = `${BUTTON} border-red-600 bg-red-600 text-white hover:bg-red-700`;
 
 export function ViewCountsAdmin({ rows, orphans, log, dataset, currentDataset }: ViewCountsAdminProps) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -506,92 +500,6 @@ export function ViewCountsAdmin({ rows, orphans, log, dataset, currentDataset }:
           <p className="mt-2 text-gray-600">이 변경을 반대로 적용합니다. 그 뒤에 쌓인 조회수는 유지됩니다.</p>
         </ConfirmDialog>
       )}
-    </div>
-  );
-}
-
-interface ConfirmDialogProps {
-  title: string;
-  confirmLabel: string;
-  danger?: boolean;
-  pending: boolean;
-  /** 주어지면, 이 중 하나를 직접 입력해야 실행 버튼이 켜진다 */
-  acceptedTexts?: string[];
-  /** 입력하라고 보여 줄 문구 */
-  promptText?: string;
-  onClose: () => void;
-  onConfirm: (typed: string) => void;
-  children: React.ReactNode;
-}
-
-function ConfirmDialog({
-  title,
-  confirmLabel,
-  danger = false,
-  pending,
-  acceptedTexts,
-  promptText,
-  onClose,
-  onConfirm,
-  children,
-}: ConfirmDialogProps) {
-  const [typed, setTyped] = useState('');
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const needsText = acceptedTexts != null;
-  const canConfirm = !pending && (!needsText || matchesConfirmText(typed, acceptedTexts));
-
-  useEffect(() => {
-    // 문구를 입력하지 않는 창은 "취소"에 초점을 둔다 (Enter를 눌러도 실행되지 않게)
-    if (!needsText) cancelRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [needsText, onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-modal flex items-center justify-center bg-black/50 px-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md bg-white rounded-xl shadow-xl p-5 text-[15px]">
-        <h2 className="text-[19px] font-medium mb-3">{title}</h2>
-        <div className="leading-relaxed">{children}</div>
-        <form
-          className="mt-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (canConfirm) onConfirm(typed);
-          }}
-        >
-          {needsText && (
-            <label className="block mb-4">
-              <span className="block mb-1 text-gray-700">
-                계속하려면 <strong className="select-all">{promptText}</strong>을(를) 입력하세요.
-              </span>
-              <input
-                type="text"
-                autoFocus
-                autoComplete="off"
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-400 rounded-md focus:outline-none focus:border-interactive-primary"
-              />
-            </label>
-          )}
-          <div className="flex justify-end gap-2">
-            <button ref={cancelRef} type="button" className={BUTTON_PLAIN} disabled={pending} onClick={onClose}>
-              취소
-            </button>
-            <button type="submit" className={danger ? BUTTON_DANGER_SOLID : BUTTON_PRIMARY} disabled={!canConfirm}>
-              {pending ? '처리 중…' : confirmLabel}
-            </button>
-          </div>
-        </form>
-      </div>
     </div>
   );
 }
