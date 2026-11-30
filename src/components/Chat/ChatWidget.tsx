@@ -259,7 +259,8 @@ function ChatPanel({ chat, onClose }: { chat: ReturnType<typeof useChat>; onClos
             maxLength={CHAT_LIMITS.maxUserChars}
             placeholder={t.placeholder}
             aria-label={t.placeholder}
-            className="flex-1 resize-none bg-transparent py-1 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
+            // min-w-0: 입력칸은 기본 폭(20글자)보다 좁아지지 않으려 해서, 좁은 화면에서 보내기 버튼을 대화창 밖으로 밀어낸다 (Firefox에서 확인).
+            className="min-w-0 flex-1 resize-none bg-transparent py-1 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
             style={{ maxHeight: INPUT_MAX_HEIGHT }}
           />
           {/* key를 달리해 두 버튼을 서로 다른 요소로 그린다. 같은 요소를 고쳐 쓰면 배경색이 바뀌는 과정이 잠깐 보인다. */}
