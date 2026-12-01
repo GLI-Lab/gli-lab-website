@@ -36,52 +36,70 @@ export function readChatServerConfig(): ChatServerConfig | null {
   };
 }
 
-const ROLE = 'You are the chat assistant on the website of GLI Lab (Graph & Language Intelligence Lab, Konkuk University).';
-const HONESTY = 'If you do not actually know something, say so. Do not make up names, numbers, dates, or other specifics.';
-const STYLE = [
+/**
+ * 지시문의 재료. 이 API를 부르는 쪽이 만들어 넘긴다 (사이트에서는 `src/data/chat.yaml`과 프로필 자료로 만든다:
+ * `src/data/loaders/chatContextLoader.ts`). 이 폴더는 사이트의 자료를 직접 읽지 않는다.
+ */
+export interface ChatPromptParts {
+  /** 챗봇이 따르는 규칙 (글) */
+  instructions?: string | null;
+  /** 확인된 연구실 정보 (글). 규칙 뒤에 "# Lab information"으로 붙는다 */
+  labInformation?: string | null;
+}
+
+/**
+ * 규칙이나 연구실 정보 중 하나라도 받지 못했을 때 쓰는 대비용 지시문. 받은 쪽이 있어도 쓰지 않고 이것만으로 답한다.
+ *   - 연구실 정보가 없으면: 넘겨받은 규칙은 "Lab information에 적힌 것을 사실로 쓰라"고 하는데, 그 정보가 없으니 맞지 않는다.
+ *   - 규칙이 없으면: 연구실 정보만 주면 챗봇이 규칙 없이 답하게 된다 (Markdown을 쓰거나 모르는 것을 지어낼 수 있다).
+ * 자료를 읽지 못한 경우의 대비책이라 자료 파일에 두지 않고 여기에 둔다. 평소의 규칙은 여기에 사본을 두지 않는다:
+ * 두 벌이 있으면 한쪽만 고쳐져서 어긋난다.
+ */
+const NO_INFORMATION_INSTRUCTIONS = [
+  'You are the chat assistant on the website of GLI Lab (Graph & Language Intelligence Lab, Konkuk University).',
+  "The lab's own materials (its members, publications, projects, schedule, contact details) are not connected to you yet.",
+  'You may still answer questions about the lab, its people, or its research from what you already know.',
+  "When you do, say briefly that the lab's materials are not connected yet, so the answer may be inaccurate or out of date, and suggest checking the pages of this website.",
+  'If you do not actually know something, say so. Do not make up names, numbers, dates, or other specifics.',
   'For everything else, be a helpful general assistant.',
   'Reply in the language the user writes in. Keep answers concise.',
   'Write plain text only. Do not use Markdown, because the chat window shows your text as-is.',
-];
+].join('\n');
 
 /**
- * 모델에 항상 먼저 주는 지시문을 만든다.
+ * 모델에 항상 먼저 주는 지시문을 만든다. 순서는 규칙, 연구실 정보, 오늘 날짜다.
  *
- * @param labInformation 확인된 연구실 정보 (글). 이 API를 부르는 쪽이 만들어 넘긴다
- *   (사이트에서는 `src/lib/chatContext.ts`가 프로필 자료로 만든다). 없으면 null.
+ *   1. 규칙: 넘겨받은 instructions.
+ *   2. "# Lab information" 아래에 넘겨받은 연구실 정보.
+ *      둘 중 하나라도 없으면 1·2 대신 NO_INFORMATION_INSTRUCTIONS 하나만 쓴다.
+ *   3. 오늘 날짜 한 줄 (한국 시간, todayLine). 붙이지 않으면 모델은 오늘이 며칠인지 모르거나,
+ *      모델 API가 알려 주는 UTC 날짜를 써서 한국의 자정부터 오전 9시까지 하루 전 날짜를 말한다.
  *
- * 연구실 정보가 있으면: 그 내용을 사실로 쓰게 하고, 거기 없는 연구실 이야기는 모델이 원래 아는 범위에서 답하되
- *   "이 부분은 아직 연결되지 않아 틀리거나 오래됐을 수 있다"고 밝히고 사이트의 페이지로 안내하게 한다.
- * 없으면: 연구실에 대한 모든 답에 그 말을 붙이게 한다.
- * 어느 쪽이든 실제로 모르는 것은 모른다고 하게 한다 (이름·숫자·날짜를 지어내지 않게).
+ * 규칙과 연구실 정보는 요청마다 같은 글이라 모델 API의 프롬프트 캐시가 그대로 적용된다.
+ * 하루에 한 번 바뀌는 날짜는 맨 뒤에 두어 그 앞부분의 캐시를 깨지 않는다.
  *
- * 규칙을 앞에, 연구실 정보를 뒤에 둔다. 둘 다 요청마다 같은 글이라 모델 API의 프롬프트 캐시가 그대로 적용된다.
+ * @param now 지금 시각 (ms). 날짜를 정하는 데 쓴다. 넘기지 않으면 부르는 순간의 시각
  */
-export function buildSystemPrompt(labInformation: string | null): string {
-  if (!labInformation) {
-    return [
-      ROLE,
-      "The lab's own materials (its members, publications, projects, schedule, contact details) are not connected to you yet.",
-      // 'You have not been given any information about the lab: its members, publications, projects, schedule, or contact details.',
-      // 'If asked about those, say you do not have that information yet and suggest looking at the pages of this website. Never guess or invent such facts.',
-      'You may still answer questions about the lab, its people, or its research from what you already know.',
-      "When you do, say briefly that the lab's materials are not connected yet, so the answer may be inaccurate or out of date, and suggest checking the pages of this website.",
-      HONESTY,
-      ...STYLE,
-    ].join('\n');
+export function buildSystemPrompt(parts: ChatPromptParts = {}, now: number = Date.now()): string {
+  const instructions = parts.instructions?.trim();
+  const labInformation = parts.labInformation?.trim();
+  if (!instructions || !labInformation) {
+    return [NO_INFORMATION_INSTRUCTIONS, '', todayLine(now)].join('\n');
   }
+  return [instructions, '', '# Lab information', labInformation, '', todayLine(now)].join('\n');
+}
 
-  return [
-    ROLE,
-    'Facts about the lab that you can rely on are listed under "Lab information" at the end of this message. When they answer the question, use them, and prefer them over anything else you know.',
-    'When a fact comes with a page path (for example /people/members/), you may give that path so the visitor can read more on this website.',
-    'Anything about the lab that is not listed there is not connected to you yet. You may answer such questions from what you already know, but say briefly that this part is not connected yet, so it may be inaccurate or out of date, and suggest checking the pages of this website.',
-    HONESTY,
-    ...STYLE,
-    '',
-    '# Lab information',
-    labInformation,
-  ].join('\n');
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * 오늘 날짜를 알려 주는 한 줄. 한국 시간 기준이다 (한국은 서머타임이 없어 UTC+9로 고정).
+ * 예: "Today is 2026-12-02 (Wednesday) in Korea (KST, UTC+9). Use this as the current date."
+ * 시각은 넣지 않는다. 분마다 달라지는 글이 들어가면 요청마다 지시문이 달라진다.
+ */
+function todayLine(now: number): string {
+  const korea = new Date(now + KST_OFFSET_MS);
+  const date = korea.toISOString().slice(0, 10);
+  return `Today is ${date} (${WEEKDAYS[korea.getUTCDay()]}) in Korea (KST, UTC+9). Use this as the current date.`;
 }
 
 /** 답변 하나의 최대 길이(토큰). 추론 토큰도 여기에 포함되므로 너무 낮추면 답이 비어서 올 수 있다. */

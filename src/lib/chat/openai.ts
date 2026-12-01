@@ -1,4 +1,4 @@
-import { buildSystemPrompt, MAX_OUTPUT_TOKENS, type ChatServerConfig } from './config';
+import { buildSystemPrompt, MAX_OUTPUT_TOKENS, type ChatPromptParts, type ChatServerConfig } from './config';
 import type { ChatMessage } from './contract';
 
 /**
@@ -26,17 +26,17 @@ export class UpstreamError extends Error {
  * 키나 모델 이름이 틀린 경우는 스트림이 아니라 UpstreamError로 드러난다.
  *
  * @param signal 방문자가 창을 닫거나 시간이 넘으면 끊는다. 끊으면 모델 쪽 생성도 멈춰 요금이 더 나가지 않는다.
- * @param labInformation 지시문에 붙일 확인된 연구실 정보. 없으면 null (config.ts의 buildSystemPrompt)
+ * @param prompt 지시문의 재료: 규칙과 확인된 연구실 정보 (config.ts의 buildSystemPrompt)
  */
 export async function streamChatCompletion(
   config: ChatServerConfig,
   messages: ChatMessage[],
   signal: AbortSignal,
-  labInformation: string | null
+  prompt: ChatPromptParts
 ): Promise<ReadableStream<Uint8Array>> {
   const body: Record<string, unknown> = {
     model: config.model,
-    messages: [{ role: 'system', content: buildSystemPrompt(labInformation) }, ...messages],
+    messages: [{ role: 'system', content: buildSystemPrompt(prompt) }, ...messages],
     stream: true,
     max_completion_tokens: MAX_OUTPUT_TOKENS,
   };

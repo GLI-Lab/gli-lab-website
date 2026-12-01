@@ -1,4 +1,4 @@
-import { readChatServerConfig, UPSTREAM_TIMEOUT_MS } from './config';
+import { readChatServerConfig, UPSTREAM_TIMEOUT_MS, type ChatPromptParts } from './config';
 import {
   CHAT_LIMITS,
   CHAT_USAGE_HEADERS,
@@ -19,10 +19,11 @@ export interface ChatHandlerOptions {
    */
   waitUntil?: (work: Promise<unknown>) => void;
   /**
-   * 모델에 "확인된 사실"로 알려 줄 연구실 정보 (글). 지시문 뒤에 붙는다 (config.ts의 buildSystemPrompt).
-   * 이 폴더는 사이트의 자료를 직접 읽지 않으므로, 부르는 쪽이 만들어 넘긴다. 넘기지 않으면 연구실 정보 없이 답한다.
+   * 지시문의 재료: 챗봇이 따르는 규칙(instructions)과 "확인된 사실"로 알려 줄 연구실 정보(labInformation).
+   * 이 폴더는 사이트의 자료를 직접 읽지 않으므로, 부르는 쪽이 만들어 넘긴다 (config.ts의 buildSystemPrompt).
+   * 둘 중 하나라도 넘기지 않으면 대비용 지시문으로 답한다 (연구실 자료가 연결되지 않은 것으로 답한다).
    */
-  labInformation?: string | null;
+  prompt?: ChatPromptParts;
 }
 
 /**
@@ -94,7 +95,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   try {
     // 방문자가 창을 닫으면(request.signal) 모델 호출도 끊는다.
     const signal = AbortSignal.any([request.signal, timeout]);
-    const upstream = await streamChatCompletion(config, messages, signal, options.labInformation ?? null);
+    const upstream = await streamChatCompletion(config, messages, signal, options.prompt ?? {});
     const answer = recordAnswer(upstream, signal, ({ text, firstAt }) =>
       log({
         status: interruption() ?? (text.trim() ? 'ok' : 'empty'),

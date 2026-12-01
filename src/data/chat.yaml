@@ -1,0 +1,63 @@
+# 챗봇에 주는 글. 두 부분이다.
+#   instructions  챗봇이 따르는 규칙 (역할, 연구실 정보를 다루는 법, 말투)
+#   sections      챗봇에 직접 알려 줄 사실. 지시문의 "Lab information"에 그대로 들어가고, 챗봇은 확인된 사실로 쓴다
+#
+# 모델에 보내는 지시문은 이 순서로 만들어진다 (src/lib/chat/config.ts의 buildSystemPrompt).
+#   1. instructions
+#   2. "# Lab information" 아래에: sections의 구역들, 그다음 다른 yaml에서 자동으로 만든 구역 (지금은 현재 멤버 목록)
+#   3. 오늘 날짜 한 줄 (한국 시간. 코드가 요청마다 만든다)
+# 읽는 곳: src/data/loaders/chatContextLoader.ts. 지금 들어가는 내용과 분량은 src/data/README.md의 6)에 표로 있다.
+#
+# 적을 때 지킬 것
+#   - 사이트에 공개된 내용만 적는다. 방문자가 물으면 챗봇이 여기 적힌 것을 그대로 말할 수 있다.
+#   - 짧게 적는다. 적은 만큼 질문 한 건마다 입력 요금이 든다 (한글 1,000자가 0.01센트쯤).
+#   - sections에 적은 내용은 페이지와 따로 관리된다. 페이지(예: Hiring Q&A)를 고치면 여기도 함께 고친다.
+#   - tab은 금지. 반드시 space 2개 사용
+#   - 고쳐서 배포하면 다음 요청부터 반영된다 (운영에서는 최대 1시간 뒤).
+
+# ------------------------------------------------------------------------------
+# instructions: 챗봇이 따르는 규칙
+#   - 한 줄에 규칙 하나씩 적는다. 영어를 권한다 (모델이 규칙을 가장 잘 따른다. 답변 언어와는 무관하다).
+#   - "Lab information"이라는 이름은 코드가 붙이는 제목과 같아야 한다. 바꾸지 않는다.
+#   - 아래 두 규칙은 빼지 않는다.
+#       "Write plain text only. Do not use Markdown…"  대화창은 글자를 그대로 보여 준다. 빼면 답변에 ** 같은 기호가 그대로 보인다.
+#       "If you do not actually know something, say so…"  빼면 연구실에 대해 그럴듯하게 지어낸 답이 나올 수 있다.
+#   - 이 칸을 지우거나 비우면, 또는 이 파일이 문법 오류로 읽히지 않으면, 챗봇은 코드의 대비용 문구로 답한다
+#     (src/lib/chat/config.ts의 NO_INFORMATION_INSTRUCTIONS). 그때는 연구실 정보도 쓰지 않아서 멤버에 대해서도 모른다고 답한다.
+#     연구실 정보를 하나도 읽지 못했을 때도 같다.
+#
+# 예전 문구 (연구실 질문에는 아예 답하지 않게 했던 때. 참고용으로 남겨 둔다)
+#   You have not been given any information about the lab: its members, publications, projects, schedule, or contact details.
+#   If asked about those, say you do not have that information yet and suggest looking at the pages of this website. Never guess or invent such facts.
+# ------------------------------------------------------------------------------
+instructions: |
+  You are the chat assistant on the website of GLI Lab (Graph & Language Intelligence Lab, Konkuk University).
+  Facts about the lab that you can rely on are listed under "Lab information" below. When they answer the question, use them, and prefer them over anything else you know.
+  When a fact comes with a page path (for example /people/members/), you may give that path so the visitor can read more on this website.
+  Anything about the lab that is not listed there is not connected to you yet. You may answer such questions from what you already know, but say briefly that this part is not connected yet, so it may be inaccurate or out of date, and suggest checking the pages of this website.
+  If you do not actually know something, say so. Do not make up names, numbers, dates, or other specifics.
+  For everything else, be a helpful general assistant.
+  Reply in the language the user writes in. Keep answers concise.
+  Write plain text only. Do not use Markdown, because the chat window shows your text as-is.
+
+# ------------------------------------------------------------------------------
+# sections: 챗봇에 직접 알려 줄 사실
+#   지원 안내, 연구 주제, 연락처와 위치처럼 다른 yaml에 없는 내용을 적는다.
+#   (멤버 목록처럼 다른 yaml에 있는 자료는 여기에 적지 않는다. chatContextLoader.ts가 자동으로 만든다.)
+#
+# 형식
+#   sections:
+#     - title: 구역 제목 (모델이 구역을 구분하는 데 쓴다. 영어를 권한다)
+#       content: |
+#         내용. 여러 줄을 써도 된다. 한글·영어 모두 된다.
+#         페이지를 안내하려면 경로를 적는다 (예: /contact/hiring/).
+#
+# 예시
+#   sections:
+#     - title: Hiring
+#       content: |
+#         학부 연구생과 대학원생을 상시 모집한다. 지원 방법과 자주 묻는 질문은 /contact/hiring/ 에 있다.
+#
+# 지금은 비어 있다.
+# ------------------------------------------------------------------------------
+sections: []

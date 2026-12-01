@@ -1,5 +1,6 @@
 import { unstable_cache } from 'next/cache';
 
+import { getChatContextUncached } from './chatContextLoader';
 import { getNewsUncached } from './newsLoader';
 import { getPapersUncached } from './paperLoader';
 import { getPatentsUncached } from './patentLoader';
@@ -7,7 +8,7 @@ import { getProfilesUncached, getAlumniProfilesUncached } from './profileLoader'
 import { getProjectsUncached } from './projectLoader';
 import { getSeminarsUncached, type GetSeminarsOptions } from './seminarLoader';
 import { getStudiesUncached } from './studyLoader';
-import type { ProfileData, ProfileLinkTarget, ProfileLinks } from './types';
+import type { ChatContext, ProfileData, ProfileLinkTarget, ProfileLinks } from './types';
 
 const REVALIDATE_SECONDS = 3600;
 const isDev = process.env.NODE_ENV === 'development';
@@ -38,6 +39,7 @@ const loadProjects = createCachedLoader('projects', getProjectsUncached, ['proje
 const loadSeminars = createCachedLoader('seminars', getSeminarsUncached, ['seminars']);
 const loadProfiles = createCachedLoader('profiles-members', getProfilesUncached, ['profiles', 'profiles-members']);
 const loadAlumniProfiles = createCachedLoader('profiles-alumni', getAlumniProfilesUncached, ['profiles', 'profiles-alumni']);
+const loadChatContext = createCachedLoader('chat-context', getChatContextUncached, ['chat-context', 'profiles', 'profiles-members']);
 
 export const getNews = loadNews;
 export const getPapers = loadPapers;
@@ -46,6 +48,20 @@ export const getStudies = loadStudies;
 export const getProjects = loadProjects;
 export const getProfiles = loadProfiles;
 export const getAlumniProfiles = loadAlumniProfiles;
+
+/**
+ * 챗봇 지시문의 재료: 규칙(`chat.yaml`의 instructions)과 연구실 정보(`chat.yaml`의 구역 + 현재 멤버 목록).
+ * 만드는 곳은 chatContextLoader.ts. 없는 것은 null로 돌려주고, 하나라도 null이면 챗봇 API는 대비용 지시문으로 답한다.
+ * 예외를 던지지 않는다: 자료 때문에 챗봇이 멈추면 안 되고, 실패한 결과가 한 시간 동안 캐시에 남아서도 안 된다.
+ */
+export async function getChatContext(): Promise<ChatContext> {
+  try {
+    return await loadChatContext();
+  } catch (error) {
+    console.error('Error building the chatbot context; answering without it:', error);
+    return { instructions: null, labInformation: null };
+  }
+}
 
 export async function getSeminars(options?: GetSeminarsOptions) {
   const all = await loadSeminars();

@@ -225,6 +225,20 @@ export interface SeminarData {
 // News Types
 // =====================================================
 
+/** `chat.yaml`에 직접 적는 구역 하나. 챗봇 지시문의 "Lab information"에 `## 제목` 아래로 들어간다 */
+export interface ChatContextSection {
+  title: string;
+  content: string;
+}
+
+/** 챗봇 지시문의 재료. 챗봇 API의 `ChatPromptParts`(src/lib/chat/config.ts)와 같은 모양이다 */
+export interface ChatContext {
+  /** 챗봇이 따르는 규칙. `chat.yaml`의 instructions. 적혀 있지 않거나 읽지 못했으면 null */
+  instructions: string | null;
+  /** 확인된 연구실 정보. `chat.yaml`의 구역과 자동으로 만든 구역을 이어 붙인 글. 넣을 것이 없으면 null */
+  labInformation: string | null;
+}
+
 export interface NewsData {
   date: string;
   type: 'Member' | 'Publication' | 'Funding' | 'General';
