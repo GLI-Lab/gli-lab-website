@@ -172,10 +172,10 @@ interface PanelSize {
 
 /**
  * 넓은 화면에서 대화창의 기본 크기(rem)와, 끌어서 키울 수 있는 최대 배율.
- * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (23.5rem, 34rem).
+ * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (23.5rem, 37.125rem = 594px).
  */
 const PANEL_WIDTH_REM = 23.5;
-const PANEL_HEIGHT_REM = 34;
+const PANEL_HEIGHT_REM = 37.125;
 const PANEL_MAX_SCALE = 2;
 
 type ResizeEdge = 'left' | 'top' | 'corner';
@@ -341,9 +341,9 @@ function ChatPanel({
       tabIndex={-1}
       // 아래 여백 = 캐릭터가 화면 아래에서 떠 있는 높이(좁은 화면 0, 넓은 화면 8px) + 캐릭터 키(71.5px, 97.5px) + 틈.
       // 높이는 화면에서 그만큼과 위쪽 틈을 뺀 값까지.
-      className="fixed bottom-[4.875rem] left-3 right-3 z-[130] flex h-[min(34rem,calc(100dvh_-_6.625rem))] flex-col overflow-hidden
+      className="fixed bottom-[4.875rem] left-3 right-3 z-[130] flex h-[min(37.125rem,calc(100dvh_-_6.625rem))] flex-col overflow-hidden
         rounded-2xl border border-border-primary bg-white shadow-2xl outline-none animate-fade-up [animation-duration:200ms] motion-reduce:animate-none
-        sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(var(--chat-h,34rem),calc(100dvh_-_9.125rem))]
+        sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(var(--chat-h,37.125rem),calc(100dvh_-_9.125rem))]
         sm:w-[var(--chat-w,23.5rem)] sm:max-w-[calc(100vw_-_var(--chat-right,1.5rem)_-_0.75rem)]"
     >
       {/* 크기 조절 손잡이: 왼쪽 가장자리(폭), 위쪽 가장자리(높이), 왼쪽 위 모서리(둘 다). 마우스를 올리면 옅게 표시된다.
