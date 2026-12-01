@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { IoArrowUp, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
+import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
@@ -199,6 +199,8 @@ function ChatPanel({
 }) {
   const [t] = useState(pickStrings);
   const [draft, setDraft] = useState('');
+  /** 예시 질문 목록을 펼쳤는지. 처음에는 접혀 있다 */
+  const [showExamples, setShowExamples] = useState(false);
   const { usage } = chat;
 
   const panelRef = useRef<HTMLElement>(null);
@@ -217,7 +219,8 @@ function ChatPanel({
   useEffect(() => {
     const list = listRef.current;
     if (list && stickToBottom.current) list.scrollTop = list.scrollHeight;
-  }, [chat.messages]);
+    // showExamples: 예시 질문을 펼치고 접으면 대화 목록의 높이가 바뀐다. 맨 아래를 보고 있었으면 계속 맨 아래가 보이게 한다.
+  }, [chat.messages, showExamples]);
 
   // 입력칸 높이를 내용에 맞춘다.
   useEffect(() => {
@@ -235,6 +238,17 @@ function ChatPanel({
     stickToBottom.current = true;
     chat.send(draft);
     setDraft('');
+  };
+
+  // 예시 질문을 누르면 그 질문을 바로 보내고 목록을 접는다 (입력칸에 적던 글은 그대로 둔다).
+  // 누른 버튼은 목록과 함께 사라지므로 포커스를 옮겨 둔다. 터치 기기에서는 입력칸 대신 창으로 옮긴다 (입력칸이면 키보드가 올라와 답변을 가린다).
+  const ask = (question: string) => {
+    const touchDevice = window.matchMedia('(pointer: coarse)').matches;
+    (touchDevice ? panelRef.current : inputRef.current)?.focus();
+    if (chat.busy) return;
+    setShowExamples(false);
+    stickToBottom.current = true;
+    chat.send(question);
   };
 
   const stop = () => {
@@ -404,7 +418,41 @@ function ChatPanel({
         }}
         className="border-t border-border-primary bg-white p-2"
       >
-        <div className="flex items-end gap-2 rounded-xl border border-border-secondary py-1 pl-3 pr-1 transition focus-within:border-brand-primary">
+        {/* 예시 질문. 입력 상자 맨 앞의 전구 버튼을 누르면 입력 상자 위로 펼쳐진다. 대화 중에도 쓸 수 있다.
+            입력 영역 안에 둔다: 대화 목록과는 위의 구분선으로 나뉘어, 스크롤되는 말풍선과 붙어 보이지 않는다. */}
+        {showExamples && (
+          <div id="chat-examples" role="group" aria-label={t.suggestionsLabel} className="flex flex-wrap gap-1.5 pb-2 pt-0.5">
+            {t.suggestions.map((question) => (
+              <button
+                key={question}
+                type="button"
+                // 답변을 받는 중에는 새 질문을 보낼 수 없다.
+                disabled={chat.busy}
+                onClick={() => ask(question)}
+                className="rounded-full border border-brand-primary/40 bg-white px-3 py-0.5 text-left text-[13.5px] font-medium leading-snug text-brand-primary shadow-sm transition
+                  hover:border-brand-primary hover:bg-brand-primary hover:text-white disabled:pointer-events-none disabled:opacity-50"
+              >
+                {question}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex items-end gap-2 rounded-xl border border-border-secondary p-1 transition focus-within:border-brand-primary">
+          {/* 예시 질문을 펼치고 접는 전구 버튼 (글자는 없고, 이름은 aria-label과 title에 있다). 보내기 버튼과 같은 크기이고, 입력칸이 여러 줄로 늘어나도 아래쪽에 붙어 있다.
+              평소에는 회색 테두리에 회색 전구이고 바탕은 없다. 마우스를 올리거나 펼쳐져 있는 동안은 테두리와 전구가 초록색이 된다. */}
+          <button
+            type="button"
+            onClick={() => setShowExamples((shown) => !shown)}
+            aria-expanded={showExamples}
+            aria-controls="chat-examples"
+            aria-label={t.suggestionsLabel}
+            title={t.suggestionsLabel}
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition hover:border-brand-primary hover:text-brand-primary ${
+              showExamples ? 'border-brand-primary bg-brand-primary/5 text-brand-primary' : 'border-border-secondary text-text-secondary'
+            }`}
+          >
+            <IoBulbOutline size={18} aria-hidden="true" />
+          </button>
           {/* 글자 크기 16px: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. */}
           <textarea
             ref={inputRef}
@@ -513,6 +561,17 @@ interface Strings {
   /** 캐릭터가 가끔 머리 위에 띄우는 말풍선 (대화창이 닫혀 있을 때) */
   greeting: string;
   intro: string;
+  /**
+   * 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐지는 질문들. 누르면 그대로 보낸다. 세 종류다.
+   *   - 정보를 묻는 질문: 챗봇이 정확히 답할 수 있는 것 (src/data/chat.yaml의 sections에 있는 내용, 멤버 목록에 있는 인원수)
+   *   - 멤버의 모토를 빗댄 가벼운 질문이나 혼잣말: 프로필 yaml의 quote에서 온다. 그 멤버가 모토를 바꾸거나 연구실을 떠나면 함께 바꾼다
+   *     (모든 벽은 문일까? = 백혜윤, 날뛰어볼까? = 오병국, 매일 서툴어..ㅠㅠ = 이동천 "오늘의 서툶이 내일의 실력이 된다")
+   *   - 연구와 연구 생활에 대한 가벼운 질문 (연구실 주제의 미래 전망은?, 논문 쓰기 싫을 때는?, GNN이랑 LLM 중에 누가 이겨?): 정해진 답은 없고,
+   *     챗봇이 연구실 정보와 엮어 답한다 (chat.yaml의 instructions에 그 규칙이 있다)
+   */
+  suggestions: string[];
+  /** 전구 버튼과 질문 묶음의 이름. 버튼에 글자가 없어서, 마우스를 올리면 뜨는 설명과 화면 읽기 프로그램이 이 이름을 쓴다 */
+  suggestionsLabel: string;
   placeholder: string;
   /** 대화창 머리말의 오늘 사용량 표시("Limit 3/50")에 마우스를 올리면 뜨는 설명. 화면 읽기 프로그램은 이 문장을 읽는다 */
   usageDetail: (used: number, limit: number) => string;
@@ -529,6 +588,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     title: 'GLI Lab 챗봇',
     greeting: '안녕하세요!\n궁금한 것을 물어보세요.',
     intro: '안녕하세요! 궁금한 것을 물어보세요.',
+    suggestions: ['지원하려면 어떻게 하나요?', '어떤 연구를 하나요?', '연구실 주제의 미래 전망은?', '구성원은 몇 명인가요?', '모든 벽은 문일까?', '날뛰어볼까?', '매일 서툴어..ㅠㅠ', '논문 쓰기 싫을 때는?', 'GNN이랑 LLM 중에 누가 이겨?'],
+    suggestionsLabel: '예시 질문',
     placeholder: '메시지를 입력하세요',
     usageDetail: (used, limit) => `오늘 보낸 질문 ${used}건, 하루 한도 ${limit}건`,
     send: '보내기',
@@ -548,6 +609,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     title: 'GLI Lab Assistant',
     greeting: 'Hello!\nAsk me anything.',
     intro: 'Hello! Ask me anything.',
+    suggestions: ['How do I apply?', 'What does the lab research?', 'What is the future of this research?', 'How many members are there?', 'Is every wall a door?', 'Shall we run wild?', 'Still clumsy every day..', 'Tired of writing papers?', 'GNN vs. LLM: who wins?'],
+    suggestionsLabel: 'Example questions',
     placeholder: 'Type a message',
     usageDetail: (used, limit) => `${used} of ${limit} questions used today`,
     send: 'Send',
