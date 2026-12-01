@@ -23,8 +23,9 @@ import type { ChatContext, ChatContextSection, ProfileData } from './types';
  * 자동 구역을 늘리려면 아래에 구역을 만드는 함수를 더하고 getChatContextUncached에서 이어 붙인다
  * (논문은 getPapersUncached, 졸업생은 getAlumniProfilesUncached 등 각 로더의 Uncached 함수를 쓴다).
  *
- * 넣지 않는 것: 이메일, 학력, CV, 좌우명, 사진. 지시문에 넣은 것은 방문자가 물으면 챗봇이 그대로 말할 수 있어서,
- * 긁어 가기 쉬운 항목은 빼고 프로필 주소로 안내하게 한다.
+ * 멤버는 프로필 yaml의 글로 된 항목을 모두 넣는다 (이메일과 링크 포함). 파일인 사진과 CV만 뺀다.
+ * 지시문에 넣은 것은 방문자가 물으면 챗봇이 그대로 말할 수 있다. 사이트의 프로필 페이지에 이미 공개된 내용이라 넣었고,
+ * 공개하지 않을 내용을 yaml에 더하게 되면 여기서 빼야 한다.
  */
 
 /** `chat.yaml`을 읽는다: 규칙(instructions)과 직접 적은 구역들(sections). 파일이 없거나 읽지 못하면 둘 다 비어 있다 */
@@ -50,18 +51,68 @@ async function loadChatYaml(): Promise<{ instructions: string | null; sections: 
   }
 }
 
-/** 멤버 한 줄. 예: "- Byungkook Oh (오병국) | Assistant Professor (조교수) | joined 2024.03 | Graph ML/DL, … | /people/members/2024-03-byungkook-oh/" */
-function memberLine(profile: ProfileData): string {
-  return [
+/**
+ * 멤버 한 명. 첫 줄에 이름과 직위, 그 아래에 항목마다 한 줄씩 들여 쓴다. 값이 없는 항목의 줄은 만들지 않는다.
+ *
+ *   - Hye-Yoon Baek (백혜윤) | Integrated M.S./Ph.D. Student (4학기) | joined the lab 2024.07 | lab captain since 2026.07
+ *     research interests: Graph ML/DL, Information Retrieval, …
+ *     education: B.S. English Language & Literature, Konkuk University; … ; M.S. Computer Science & Engineering, Konkuk University
+ *     degree program: admitted 2025.03
+ *     email: …
+ *     links: homepage https://… · GitHub https://github.com/… · LinkedIn https://… · Google Scholar https://…
+ *     motto: 모든 벽은 문이다
+ *     profile page: /people/members/2024-07-hyeyoon-baek/
+ *
+ * 넣지 않는 것은 파일뿐이다: 사진(photo)과 CV(cv).
+ */
+function memberBlock(profile: ProfileData): string {
+  // 여러 줄로 적힌 글(소감 등)은 한 줄로 편다. 줄이 바뀌면 다음 항목처럼 보인다.
+  const oneLine = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
+
+  const captain = profile.captain
+    ? profile.captain.end === 'Present'
+      ? `lab captain since ${profile.captain.start}`
+      : `lab captain ${profile.captain.start} - ${profile.captain.end}`
+    : '';
+  const firstLine = [
     `- ${profile.name_en} (${profile.name_ko})`,
     profile.title,
-    profile.joined_start ? `joined ${profile.joined_start}` : '',
-    profile.interest.join(', '),
-    `${getProfileSectionBasePath('members')}/${profile.id}/`,
+    profile.joined_start ? `joined the lab ${profile.joined_start}` : '',
+    captain,
   ]
     .map((part) => part.trim())
     .filter(Boolean)
     .join(' | ');
+
+  const education = [
+    ...profile.bs.map((school) => `B.S. ${school}`),
+    ...profile.ms.map((school) => `M.S. ${school}`),
+    ...profile.phd.map((school) => `Ph.D. ${school}`),
+  ].join('; ');
+  const program = [
+    profile.admission ? `admitted ${profile.admission}` : '',
+    profile.graduation ? `graduation ${profile.graduation}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const links = [
+    ...profile.homepage.map((url) => `homepage ${url}`),
+    ...profile.github.map((url) => `GitHub ${url}`),
+    ...profile.linkedin.map((url) => `LinkedIn ${url}`),
+    ...profile.scholar.map((url) => `Google Scholar ${url}`),
+  ].join(' · ');
+
+  const details: [label: string, value: string][] = [
+    ['research interests', profile.interest.join(', ')],
+    ['education', education],
+    ['degree program', program],
+    ['email', profile.email.join(', ')],
+    ['links', links],
+    ['motto', oneLine(profile.quote)],
+    ['reflection', oneLine(profile.reflection)],
+    ['profile page', `${getProfileSectionBasePath('members')}/${profile.id}/`],
+  ];
+  return [firstLine, ...details.filter(([, value]) => value).map(([label, value]) => `  ${label}: ${value}`)].join('\n');
 }
 
 /** 현재 멤버 구역. 출처는 멤버 페이지와 같다: `src/data/profiles/`에서 가장 최신 학기의 `profiles.yaml` */
@@ -71,9 +122,8 @@ function membersSection(profiles: ProfileData[]): string {
     `## Current members (${profiles.length} people, the same list as the Members page ${getProfileSectionBasePath('members')}/)`,
     head &&
       `The lab is led by ${head.name_en} (${head.name_ko}), ${head.title}${head.affiliation?.current ? `, ${head.affiliation.current}` : ''}.`,
-    'One member per line: English name (Korean name) | position | joined the lab | research interests | profile page',
-    ...profiles.map(memberLine),
-    'Email addresses and other contact details are not listed here; they are on each profile page.',
+    'One block per member. First line: English name (Korean name) | position | when they joined the lab | lab captain, if they are one. The indented lines below it belong to that member.',
+    ...profiles.map(memberBlock),
   ]
     .filter(Boolean)
     .join('\n');
