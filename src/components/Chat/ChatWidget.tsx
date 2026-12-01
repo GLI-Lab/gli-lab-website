@@ -9,6 +9,7 @@ import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
 import ChatMascot, { MASCOT_IMAGE_URL, type MascotMood } from './ChatMascot';
+import LinkedText from './LinkedText';
 import { useChat, type UiMessage } from './useChat';
 
 /**
@@ -302,6 +303,12 @@ function ChatPanel({
     if (resizeRef.current?.pointerId === event.pointerId) resizeRef.current = null;
   };
 
+  // 좁은 화면에서는 대화창이 페이지를 거의 다 덮는다. 답변 속의 사이트 링크를 누르면 창을 닫아, 옮겨 간 페이지가 보이게 한다.
+  // 대화는 남아 있어서 다시 열면 이어진다. 넓은 화면에서는 창을 그대로 둔다 (옆의 페이지가 바뀌는 것이 보인다).
+  const leaveForPage = () => {
+    if (window.matchMedia(`(max-width: ${SCROLL_LOCK_BELOW_PX - 1}px)`).matches) onClose();
+  };
+
   /** 손잡이 셋이 함께 쓰는 속성. 넓은 화면에서만 보이고(sm:block), 화면 읽기 프로그램에는 알리지 않는다. */
   const resizeHandle = (edge: ResizeEdge) => ({
     'aria-hidden': true,
@@ -386,7 +393,7 @@ function ChatPanel({
       >
         <Bubble role="assistant">{t.intro}</Bubble>
         {chat.messages.map((message) => (
-          <MessageBubble key={message.id} message={message} t={t} />
+          <MessageBubble key={message.id} message={message} t={t} onSiteLink={leaveForPage} />
         ))}
       </div>
 
@@ -450,12 +457,14 @@ function ChatPanel({
   );
 }
 
-function MessageBubble({ message, t }: { message: UiMessage; t: Strings }) {
+function MessageBubble({ message, t, onSiteLink }: { message: UiMessage; t: Strings; onSiteLink: () => void }) {
   const waiting = message.state === 'streaming' && !message.content;
+  // 답변 속의 주소만 링크로 바꾼다. 방문자가 적은 글은 그대로 둔다.
+  const content = message.role === 'assistant' ? <LinkedText text={message.content} onSiteLink={onSiteLink} /> : message.content;
 
   return (
     <Bubble role={message.role}>
-      {waiting ? <TypingDots /> : message.content}
+      {waiting ? <TypingDots /> : content}
       {message.state === 'failed' && (
         <span className={`block text-[13.5px] text-red-600 ${message.content ? 'mt-2' : ''}`}>
           {t.failures[message.failure ?? 'network']}
@@ -465,7 +474,7 @@ function MessageBubble({ message, t }: { message: UiMessage; t: Strings }) {
   );
 }
 
-/** 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈만 살린다). */
+/** 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다). */
 function Bubble({ role, children }: { role: UiMessage['role']; children: React.ReactNode }) {
   const isUser = role === 'user';
 
