@@ -1,6 +1,6 @@
 import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS } from './contract';
 import type { RateLimitScope } from './rateLimit';
-import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset } from './store';
+import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTimeout, type ChatDataset } from './store';
 
 /**
  * 대화 기록. 방문자의 질문과 챗봇의 답변을 Upstash Redis에 남긴다. 서버 전용.
@@ -18,7 +18,8 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, withTimeout, type ChatDataset 
  * 저장 형태 (날짜는 한국 시간 기준. 관리자가 "어제의 대화"를 한국 날짜로 찾기 때문이다)
  *   - `<prefix>:log:<날짜>`      해시. 필드 = 기록 id, 값 = ChatLogEntry. 한 건만 골라 지울 수 있게 해시로 둔다.
  *   - `<prefix>:limited:<날짜>`  해시. 필드 = 걸린 한도(minute, day, total), 값 = 거절한 횟수
- *   - 둘 다 마지막으로 쓴 뒤 CHAT_LOG_RETENTION_DAYS일이 지나면 자동으로 지워진다.
+ *   - 기록은 한 건마다 쓴 때부터 CHAT_LOG_RETENTION_DAYS일이 지나면 자동으로 지워진다 (보관 기간이 칸마다 붙는다. store.ts의
+ *     setHashFieldWithExpiry). 거절 횟수는 그 날짜의 키가 마지막으로 쓴 뒤 같은 기간이 지나면 통째로 지워진다.
  *   - prefix는 사용 한도와 같다: 로컬 개발 서버면 `chat-dev`, 그 밖에는 `chat`.
  *
  * 크기: 하루 전체 한도(RATE_LIMITS.totalPerDay)가 하루에 남는 기록 수의 상한이기도 하다.
@@ -139,10 +140,7 @@ export async function writeChatLog(entry: ChatLogEntry): Promise<void> {
   try {
     const key = logKey(CURRENT_DATASET, logDay(entry.at));
     const stored: ChatLogEntry = { ...entry, answer: entry.answer.slice(0, CHAT_LIMITS.maxMessageChars) };
-    await withTimeout(
-      redis.pipeline().hset(key, { [entry.id]: stored }).expire(key, RETENTION_SECONDS).exec(),
-      WRITE_TIMEOUT_MS
-    );
+    await withTimeout(setHashFieldWithExpiry(redis, key, entry.id, stored, RETENTION_SECONDS), WRITE_TIMEOUT_MS);
   } catch (error) {
     console.warn('[chatbot] failed to write the chat log:', error);
   }

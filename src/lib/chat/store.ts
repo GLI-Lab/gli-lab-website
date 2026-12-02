@@ -53,6 +53,25 @@ export async function visitorId(request: Request): Promise<string> {
   return Array.from(new Uint8Array(digest).slice(0, 12), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * 해시(key)의 한 칸(field)에 값을 쓰고, 그 칸이 seconds초 뒤에 저절로 지워지게 한다.
+ *
+ * 명령 하나(HSETEX)로 한다. 예전에는 쓰기(HSET)와 보관 기간(EXPIRE)을 따로 보내 둘이었다.
+ * 보관 기간은 키가 아니라 칸마다 붙는다: 칸마다 쓴 때부터 seconds초이고, 마지막 칸이 지워지면 키도 사라진다.
+ *
+ * 저장소가 HSETEX를 모른다고 답하면 예전 방식으로 한 번 더 쓴다. 이 명령은 Redis에 나중에 들어온 것이라, 지원하지 않는
+ * 저장소로 옮겼을 때 기록이 소리 없이 끊기지 않게 하기 위해서다. 그 밖의 실패(연결 끊김 등)는 그대로 던진다.
+ */
+export async function setHashFieldWithExpiry(redis: Redis, key: string, field: string, value: unknown, seconds: number): Promise<void> {
+  try {
+    await redis.hsetex(key, { expiration: { ex: seconds } }, { [field]: value });
+  } catch (error) {
+    if (!/unknown command/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    console.warn('[chatbot] HSETEX is not supported by this Redis; writing with HSET + EXPIRE instead.');
+    await redis.pipeline().hset(key, { [field]: value }).expire(key, seconds).exec();
+  }
+}
+
 /** promise가 ms 안에 끝나지 않으면 실패로 끝낸다. Redis가 느릴 때 요청이 같이 붙잡히지 않게 한다. */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
