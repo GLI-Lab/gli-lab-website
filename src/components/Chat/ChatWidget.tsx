@@ -791,7 +791,8 @@ function ChatPanel({
         >
           <IoBulbOutline size={18} aria-hidden="true" />
         </button>
-        {/* 글자 크기 16px: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. */}
+        {/* 글자 크기: 좁은 화면(폰)은 16px. 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다.
+            넓은 화면은 15px이다 (말풍선 14.5px보다 조금 크다). 줄 높이 20px에 위아래 여백 4px씩이어서, 한 줄일 때의 높이가 양옆 버튼(28px)과 같다. */}
         <textarea
           ref={inputRef}
           rows={1}
@@ -809,7 +810,7 @@ function ChatPanel({
           placeholder={t.placeholder}
           aria-label={t.placeholder}
           // min-w-0: 입력칸은 기본 폭(20글자)보다 좁아지지 않으려 해서, 좁은 화면에서 보내기 버튼을 대화창 밖으로 밀어낸다 (Firefox에서 확인).
-          className="min-w-0 flex-1 resize-none bg-transparent py-0.5 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
+          className="min-w-0 flex-1 resize-none bg-transparent py-0.5 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none sm:py-1 sm:text-[15px] sm:leading-5"
           style={{ maxHeight: INPUT_MAX_HEIGHT }}
         />
         {/* key를 달리해 두 버튼을 서로 다른 요소로 그린다. 같은 요소를 고쳐 쓰면 배경색이 바뀌는 과정이 잠깐 보인다. */}
@@ -954,7 +955,7 @@ function MessageBubble({ message, t, onSiteLink }: { message: UiMessage; t: Stri
 /**
  * 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다).
  * 좁은 화면(폰)에서는 대화창 안의 글자가 0.5px씩 작다 (말풍선 14px, 제목 15px, 예시 질문과 오류 문구 13px).
- * 입력칸만은 16px 그대로다: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다.
+ * 좁은 화면의 입력칸만은 16px이다: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. 넓은 화면의 입력칸은 15px이다.
  */
 function Bubble({ role, children }: { role: UiMessage['role']; children: React.ReactNode }) {
   const isUser = role === 'user';
