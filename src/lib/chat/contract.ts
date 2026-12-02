@@ -6,6 +6,8 @@
  *   질문  POST <endpoint>, Content-Type: application/json, 본문 = ChatRequestBody
  *   응답  성공 → 200, text/plain 스트림. 답변 글자가 생성되는 대로 이어서 온다.
  *                헤더에 이 답변을 가리키는 표가 실려 온다 (CHAT_ANSWER_HEADER). 평가를 보낼 때 쓴다.
+ *                요청이 청했으면(ChatRequestBody의 followUps) 답변 글자가 끝난 뒤에 덧붙임이 한 번 올 수 있다
+ *                (CHAT_EXTRAS_SEPARATOR 한 글자 + JSON = ChatAnswerExtras). 청하지 않은 요청의 응답은 답변 글자뿐이다.
  *         실패 → 4xx/5xx, application/json, 본문 = ChatErrorBody
  *         사용 한도를 센 응답이면 성공이든 실패든 헤더에 방문자의 오늘 사용량이 실려 온다 (CHAT_USAGE_HEADERS)
  *
@@ -97,6 +99,11 @@ export type ChatRole = 'user' | 'assistant';
 export interface ChatMessage {
   role: ChatRole;
   content: string;
+  /**
+   * 선택. 답변(assistant)에만 쓴다. 그 답변을 받을 때 함께 온 후속 질문(ChatAnswerExtras의 followUps)을 그대로 돌려준다.
+   * 서버가 이미 제안한 질문을 다시 제안하지 않는 데 쓴다. 형식이 틀리면 없는 것으로 본다.
+   */
+  followUps?: string[];
 }
 
 /** 서버가 대화 기록(질문과 답변)을 보관하는 날 수. 지나면 자동으로 지워진다 (`log.ts`). */
@@ -114,7 +121,41 @@ export interface ChatRequestBody {
    * 기록에서 같은 대화의 질문들을 묶는 데만 쓴다. 형식이 틀리면 없는 것으로 본다.
    */
   conversation?: string;
+  /**
+   * 선택. true면 답변 뒤에 후속 질문 제안을 덧붙여 달라는 뜻이다 (ChatAnswerExtras).
+   * 덧붙임을 읽을 줄 아는 쪽만 청한다. 청하지 않으면 응답은 답변 글자뿐이라, 그대로 화면에 찍는 쪽(이 칸이 생기기 전에
+   * 열어 둔 위젯, curl)에 뜻 모를 글자가 보이지 않는다.
+   */
+  followUps?: boolean;
 }
+
+/**
+ * 답변 스트림에서 답변 글자와 덧붙임을 가르는 글자 (U+001E, 화면에 보이지 않는 제어 문자).
+ * 이 글자 앞이 답변이고, 뒤는 끝까지 JSON 한 덩이(ChatAnswerExtras)다. 서버는 답변 글자에서 이 글자를 빼고 보내므로
+ * 스트림에 많아야 한 번 나온다.
+ */
+export const CHAT_EXTRAS_SEPARATOR = '\u001e';
+
+/** 답변 뒤에 붙어 오는 덧붙임. 보낼 것이 없으면 구분 글자째로 오지 않는다. */
+export interface ChatAnswerExtras {
+  /**
+   * 이어서 물어볼 만한 질문. 모델이 답변과 함께 만든다 (`followUps.ts`). 위젯이 답변 아래에 버튼으로 보여 준다.
+   * 위젯은 다음 질문을 보낼 때 이 값을 그 답변의 ChatMessage에 실어 돌려준다 (같은 질문을 다시 제안받지 않기 위해서다).
+   */
+  followUps?: string[];
+}
+
+/** 후속 질문 제안의 크기. 서버가 이 안으로 추려서 보내고, 위젯도 받은 것을 같은 값으로 한 번 더 추린다. */
+export const CHAT_FOLLOW_UPS = {
+  /**
+   * 답변 하나에 붙는 질문 수. 0이면 제안을 만들지 않는다 (모델에 청하지도 않는다).
+   * 모델에는 가벼운 질문 하나와 연구실에 대한 진지한 질문 하나를 청한다. 그 규칙의 글은 `followUps.ts`에 있고,
+   * 이 값을 바꾸면 그 글도 고친다.
+   */
+  count: 2,
+  /** 질문 하나의 글자 수. 넘는 것은 버린다 (버튼에 담기에 길다) */
+  maxChars: 80,
+} as const;
 
 /**
  * 실패 종류.

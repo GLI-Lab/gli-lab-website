@@ -57,6 +57,8 @@ import { useChat, type UiMessage } from './useChat';
  *
  * 끝까지 받은 가장 최근 답변 아래에는 평가 버튼(도움이 됐어요 / 안 됐어요)이 한 쌍 뜬다 (MessageBubble). 누르면 서버에 남고,
  * 관리자 화면(/admin/chatbot)에서 본다. 서버가 기록을 남기지 못하는 동안에는 뜨지 않는다.
+ * 그 아래에는 이어서 물어볼 만한 질문이 버튼으로 뜬다 (많아야 둘: 가벼운 질문 하나, 연구실에 대한 진지한 질문 하나).
+ * 모델이 답변과 함께 만든 것이고 (`src/lib/chat/followUps.ts`), 누르면 그 질문을 바로 보낸다. 모델이 제안하지 않았으면 뜨지 않는다.
  *
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
  */
@@ -515,8 +517,8 @@ function ChatPanel({
     setDraft('');
   };
 
-  // 예시 질문을 누르면 그 질문을 바로 보내고 목록을 접는다 (입력칸에 적던 글은 그대로 둔다).
-  // 누른 버튼은 목록과 함께 사라지므로 포커스를 옮겨 둔다. 터치 기기에서는 입력칸 대신 창으로 옮긴다 (입력칸이면 키보드가 올라와 답변을 가린다).
+  // 예시 질문이나 답변 아래의 후속 질문을 누르면 그 질문을 바로 보내고 예시 목록을 접는다 (입력칸에 적던 글은 그대로 둔다).
+  // 누른 버튼은 사라지므로 포커스를 옮겨 둔다. 터치 기기에서는 입력칸 대신 창으로 옮긴다 (입력칸이면 키보드가 올라와 답변을 가린다).
   const ask = (question: string) => {
     const touchDevice = window.matchMedia('(pointer: coarse)').matches;
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
@@ -720,7 +722,8 @@ function ChatPanel({
       {t.intro}
     </Bubble>
   );
-  // 평가 버튼은 맨 마지막 말풍선이 끝까지 받은 답변일 때 그 아래에만 둔다 (MessageBubble). 그래서 화면에는 늘 한 쌍만 보인다.
+  // 평가 버튼과 후속 질문은 맨 마지막 말풍선이 끝까지 받은 답변일 때 그 아래에만 둔다 (MessageBubble).
+  // 그래서 화면에는 늘 한 벌만 보이고, 다음 질문을 보내면 사라진다.
   const lastMessageId = chat.messages[chat.messages.length - 1]?.id;
   const bubbles = chat.messages.map((message) => (
     <MessageBubble
@@ -729,6 +732,7 @@ function ChatPanel({
       t={t}
       onSiteLink={leaveForPage}
       onRate={message.id === lastMessageId ? (rating) => chat.rate(message.id, rating) : undefined}
+      onAsk={message.id === lastMessageId ? ask : undefined}
     />
   ));
   const list = (
@@ -768,8 +772,7 @@ function ChatPanel({
           // 답변을 받는 중에는 새 질문을 보낼 수 없다.
           disabled={chat.busy}
           onClick={() => ask(question)}
-          className="rounded-full border border-brand-primary/40 bg-white px-3 py-0.5 text-left text-[13px] font-medium leading-snug text-brand-primary shadow-sm transition sm:text-[13.5px]
-            hover:border-brand-primary hover:bg-brand-primary hover:text-white disabled:pointer-events-none disabled:opacity-50"
+          className={QUESTION_CHIP}
         >
           {question}
         </button>
@@ -955,22 +958,27 @@ function ChatPanel({
  *   - 버튼은 onRate를 받은 말풍선, 곧 대화의 맨 마지막 말풍선에만 보인다. 누른 쪽은 안이 채워진 초록 아이콘이 되고, 다시 누르면 평가를 지운다.
  *     누를 때마다 바로 서버에 보낸다 (모아 두었다가 보내지 않는다. useChat의 rate).
  *   - 다음 질문을 보내면 버튼은 사라진다. 평가를 남겼던 답변에는 누른 쪽 아이콘 하나만 작게 남는다 (누를 수 없다).
+ * 평가 아래에는 후속 질문이 붙을 수 있다 (useChat의 followUps). onAsk를 받은 말풍선, 곧 맨 마지막 말풍선에만 보이고,
+ * 누르면 그 질문을 보낸다. 평가와 달리 서버가 기록을 남기지 못하는 동안에도 뜬다.
  */
 function MessageBubble({
   message,
   t,
   onSiteLink,
   onRate,
+  onAsk,
 }: {
   message: UiMessage;
   t: Strings;
   onSiteLink: () => void;
   onRate?: (rating: ChatRating | null) => void;
+  onAsk?: (question: string) => void;
 }) {
   const waiting = message.state === 'streaming' && !message.content;
   // 답변 속의 주소만 링크로 바꾼다. 방문자가 적은 글은 그대로 둔다.
   const content = message.role === 'assistant' ? <LinkedText text={message.content} onSiteLink={onSiteLink} /> : message.content;
   const ratable = message.role === 'assistant' && message.state === 'done' && !!message.answerToken;
+  const followUps = (message.role === 'assistant' && message.state === 'done' && onAsk && message.followUps) || [];
 
   return (
     <div>
@@ -1018,9 +1026,25 @@ function MessageBubble({
           )}
         </div>
       )}
+      {/* aria-live="off": 평가 버튼과 같은 까닭이다. 답변을 읽어 준 뒤에 버튼의 글까지 이어 읽지 않게 한다. */}
+      {/* 평가 줄이 없으면 말풍선 바로 밑에 온다. 그때는 버튼 사이와 같은 간격(6px)을 둔다. */}
+      {followUps.length > 0 && onAsk && (
+        <div role="group" aria-label={t.followUpsLabel} aria-live="off" className={`flex flex-wrap gap-1.5 ${ratable ? 'mt-1' : 'mt-1.5'}`}>
+          {followUps.map((question) => (
+            <button key={question} type="button" onClick={() => onAsk(question)} className={QUESTION_CHIP}>
+              {question}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
+
+/** 누르면 그 질문을 보내는 버튼의 모양. 입력 상자 옆의 예시 질문과 답변 아래의 후속 질문이 함께 쓴다. 글이 길면 버튼 안에서 줄을 바꾼다 */
+const QUESTION_CHIP =
+  'rounded-full border border-brand-primary/40 bg-white px-3 py-0.5 text-left text-[13px] font-medium leading-snug text-brand-primary shadow-sm transition sm:text-[13.5px] ' +
+  'hover:border-brand-primary hover:bg-brand-primary hover:text-white disabled:pointer-events-none disabled:opacity-50';
 
 const RATINGS: readonly ChatRating[] = ['up', 'down'];
 
@@ -1095,6 +1119,8 @@ interface Strings {
   rate: Record<ChatRating, string>;
   /** 지난 답변에 남아 있는 평가 표시의 이름 */
   rated: Record<ChatRating, string>;
+  /** 답변 아래 후속 질문 묶음의 이름 (화면 읽기 프로그램용. 화면에는 보이지 않는다) */
+  followUpsLabel: string;
   failures: Record<ChatFailure, string>;
 }
 
@@ -1116,6 +1142,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     close: '닫기',
     rate: { up: '도움이 됐어요', down: '도움이 안 됐어요' },
     rated: { up: '도움이 됐다고 평가함', down: '도움이 안 됐다고 평가함' },
+    followUpsLabel: '이어서 물어볼 만한 질문',
     failures: {
       rate_limited: '사용 한도를 넘었습니다. 나중에 다시 시도해 주세요.',
       not_configured: '챗봇이 아직 설정되지 않았습니다.',
@@ -1141,6 +1168,7 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     close: 'Close',
     rate: { up: 'Helpful', down: 'Not helpful' },
     rated: { up: 'Rated helpful', down: 'Rated not helpful' },
+    followUpsLabel: 'Suggested follow-up questions',
     failures: {
       rate_limited: 'Usage limit reached. Please try again later.',
       not_configured: 'The chatbot is not set up yet.',

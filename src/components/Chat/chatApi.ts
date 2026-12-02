@@ -1,7 +1,10 @@
 import {
   CHAT_ANSWER_HEADER,
+  CHAT_EXTRAS_SEPARATOR,
+  CHAT_FOLLOW_UPS,
   CHAT_LIMITS,
   CHAT_USAGE_HEADERS,
+  type ChatAnswerExtras,
   type ChatErrorBody,
   type ChatErrorCode,
   type ChatFeedbackBody,
@@ -38,19 +41,20 @@ export class ChatApiError extends Error {
  * 대화 기록을 서버의 크기 제한(CHAT_LIMITS)에 맞춘다.
  * 최근 메시지부터 거꾸로 담다가 개수나 글자 수가 차면 멈춘다. 즉 오래된 대화부터 빠진다.
  * 제한보다 긴 답변은 앞부분만 보낸다. 마지막 메시지(이번 질문)는 항상 들어간다.
+ * 답변에 붙어 왔던 후속 질문(followUps)은 그대로 실어 보낸다. 서버가 같은 질문을 다시 제안하지 않는 데 쓴다.
  */
 export function buildRequestMessages(history: ChatMessage[]): ChatMessage[] {
   const picked: ChatMessage[] = [];
   let total = 0;
 
   for (let i = history.length - 1; i >= 0 && picked.length < CHAT_LIMITS.maxMessages; i--) {
-    const { role, content } = history[i];
+    const { role, content, followUps } = history[i];
     const limit = role === 'user' ? CHAT_LIMITS.maxUserChars : CHAT_LIMITS.maxMessageChars;
     const clipped = content.slice(0, limit);
 
     if (picked.length > 0 && total + clipped.length > CHAT_LIMITS.maxTotalChars) break;
     total += clipped.length;
-    picked.unshift({ role, content: clipped });
+    picked.unshift(followUps?.length ? { role, content: clipped, followUps } : { role, content: clipped });
   }
 
   return picked;
@@ -65,12 +69,14 @@ export function newConversationId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** 응답 헤더에 실려 온 값을 받는 함수들. 둘 다 답변 글자보다 먼저, 값이 있을 때만 한 번 부른다. */
+/** 답변 글자와 따로 실려 온 값을 받는 함수들. 값이 있을 때만 한 번씩 부른다. */
 export interface StreamChatListeners {
-  /** 방문자의 오늘 사용량. 한도에 걸려 실패한 응답에도 실려 온다 */
+  /** 방문자의 오늘 사용량. 응답 헤더로 오므로 답변 글자보다 먼저 부른다. 한도에 걸려 실패한 응답에도 실려 온다 */
   usage?: (usage: ChatUsage) => void;
-  /** 이 답변을 가리키는 표. 평가를 보낼 때(sendFeedback) 돌려준다. 답변을 여는 응답에만 실려 온다 */
+  /** 이 답변을 가리키는 표. 평가를 보낼 때(sendFeedback) 돌려준다. 응답 헤더로 오므로 답변 글자보다 먼저 부른다 */
   answer?: (token: string) => void;
+  /** 이어서 물어볼 만한 질문. 답변 글자가 다 나온 뒤에 부른다. 요청에 followUps: true를 넣었을 때만 온다 */
+  followUps?: (questions: string[]) => void;
 }
 
 /**
@@ -78,6 +84,7 @@ export interface StreamChatListeners {
  *
  *   for await (const piece of streamChat(endpoint, { messages, conversation }, signal)) { … }
  *
+ * 답변 뒤에 붙어 오는 덧붙임(contract.ts의 ChatAnswerExtras)은 내놓지 않고 listeners로 넘긴다.
  * 실패하면 ChatApiError를 던진다. signal로 끊으면 fetch가 던지는 AbortError가 그대로 나온다.
  */
 export async function* streamChat(
@@ -111,12 +118,23 @@ export async function* streamChat(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  /** 구분 글자 뒤에 온 글 (덧붙임의 JSON). 구분 글자가 아직 오지 않았으면 null */
+  let extras: string | null = null;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       // stream: true — 한글 한 글자(3바이트)가 조각 경계에서 잘려 와도 다음 조각과 이어 붙여 해석한다.
-      const piece = decoder.decode(value, { stream: true });
+      let piece = decoder.decode(value, { stream: true });
+      if (extras !== null) {
+        extras += piece;
+        continue;
+      }
+      const separator = piece.indexOf(CHAT_EXTRAS_SEPARATOR);
+      if (separator >= 0) {
+        extras = piece.slice(separator + 1);
+        piece = piece.slice(0, separator);
+      }
       if (piece) yield piece;
     }
   } catch (error) {
@@ -125,6 +143,9 @@ export async function* streamChat(
   } finally {
     reader.releaseLock();
   }
+
+  const followUps = extras === null ? [] : readFollowUps(extras);
+  if (followUps.length > 0) listeners.followUps?.(followUps);
 }
 
 /**
@@ -143,6 +164,21 @@ export async function sendFeedback(endpoint: string, answer: string, rating: Cha
     return response.ok;
   } catch {
     return false;
+  }
+}
+
+/** 덧붙임에서 후속 질문을 읽는다. 형식이 틀리면 빈 목록 (답변은 이미 다 받았으므로 실패로 치지 않는다) */
+function readFollowUps(raw: string): string[] {
+  try {
+    const list = (JSON.parse(raw) as ChatAnswerExtras | null)?.followUps;
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((question): question is string => typeof question === 'string')
+      .map((question) => question.trim())
+      .filter((question) => question && question.length <= CHAT_FOLLOW_UPS.maxChars)
+      .slice(0, CHAT_FOLLOW_UPS.count);
+  } catch {
+    return [];
   }
 }
 

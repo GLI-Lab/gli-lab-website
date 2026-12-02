@@ -8,6 +8,7 @@ import {
   type ChatMessage,
 } from './contract';
 import { issueAnswerToken, saveFeedback } from './feedback';
+import { answerOnly, readFollowUps, splitFollowUps, withFollowUps } from './followUps';
 import { countLimited, newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
@@ -38,6 +39,8 @@ export interface ChatHandlerOptions {
  * 형식이 틀린 요청은 한도를 세기 전에 돌려보낸다.
  * 한도를 통과한 질문은 답변과 함께 기록으로 남긴다 (./log.ts). 기록은 답변을 다 보낸 뒤에 쓰므로 응답을 늦추지 않는다.
  * 답변 응답에는 그 답변을 가리키는 표를 실어 보낸다. 방문자가 평가를 누르면 위젯이 그 표를 돌려준다 (./feedback.ts).
+ * 모델은 답변 끝에 이어서 물을 만한 질문도 적는다. 그 부분은 방문자에게 가기 전에 떼어 내고, 요청이 청했으면 답변 뒤에
+ * 정해진 형식으로 덧붙인다 (./followUps.ts). 앞에서 나눈 대화와 겹치는 제안은 버린다.
  *
  * 평가는 모델을 부르지 않는다. 그래서 API 키가 없어도 받고, 사용 한도에도 넣지 않는다.
  */
@@ -64,7 +67,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   if (typeof body === 'string') {
     return errorResponse(400, 'invalid_request', body);
   }
-  const { messages, conversation } = body;
+  const { messages, conversation, followUps } = body;
 
   const visitor = await visitorId(request);
   const limit = await checkRateLimit(visitor, at);
@@ -83,6 +86,11 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
     });
   }
 
+  /** 모델에 보낼 메시지. 지난 답변에는 그때 제안했던 후속 질문이 모델이 쓴 모양대로 다시 붙는다. */
+  const modelMessages = messages.map(withFollowUps);
+  /** 이번 제안에서 뺄 글: 방문자가 이미 보낸 질문(이번 질문 포함)과 이미 제안했던 질문 */
+  const alreadyRaised = messages.flatMap((message) => (message.role === 'user' ? [message.content] : message.followUps ?? []));
+
   /** 이 질문의 기록 id. 답변 응답에 실어 보내는 표(평가용)도 이 값으로 만든다. */
   const id = newLogId(at);
 
@@ -97,7 +105,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
       place: readPlace(request),
       model: config.model,
       question: messages[messages.length - 1].content,
-      inputChars: messages.reduce((sum, message) => sum + message.content.length, 0),
+      inputChars: modelMessages.reduce((sum, message) => sum + message.content.length, 0),
       ms: Date.now() - at,
       ...result,
     });
@@ -109,14 +117,18 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   try {
     // 방문자가 창을 닫으면(request.signal) 모델 호출도 끊는다.
     const signal = AbortSignal.any([request.signal, timeout]);
-    const upstream = await streamChatCompletion(config, messages, signal, options.prompt ?? {});
-    const answer = recordAnswer(upstream, signal, ({ text, firstAt }) =>
-      log({
-        status: interruption() ?? (text.trim() ? 'ok' : 'empty'),
-        answer: text,
+    const upstream = await streamChatCompletion(config, modelMessages, signal, options.prompt ?? {});
+    // 모델이 답변 끝에 적은 후속 질문 묶음을 떼어 낸다. 청한 요청에는 답변 뒤에 질문 목록이 덧붙는다.
+    const visible = splitFollowUps(upstream, { send: followUps, avoid: alreadyRaised });
+    const answer = recordAnswer(visible, signal, ({ text, firstAt }) => {
+      // 기록에는 답변만 남긴다. 덧붙인 질문 목록은 뺀다.
+      const answerText = answerOnly(text);
+      return log({
+        status: interruption() ?? (answerText.trim() ? 'ok' : 'empty'),
+        answer: answerText,
         firstMs: firstAt == null ? null : firstAt - at,
-      })
-    );
+      });
+    });
     keepAlive(answer.done);
 
     // 기록을 남길 수 없는 서버에서는 표가 없다 (null). 그때는 위젯에 평가 버튼이 뜨지 않는다.
@@ -180,16 +192,16 @@ async function feedbackResponse(feedback: unknown, at: number): Promise<Response
   return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 }
 
-/** 질문 요청의 본문에서 메시지 목록과 대화 id를 꺼낸다. 형식이 틀리면 이유를 문자열로 돌려준다. */
-function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: string } | string {
-  const { messages: list, conversation: given } = (body ?? {}) as { messages?: unknown; conversation?: unknown };
+/** 질문 요청의 본문(contract.ts의 ChatRequestBody)을 읽는다. 형식이 틀리면 이유를 문자열로 돌려준다. */
+function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: string; followUps: boolean } | string {
+  const { messages: list, conversation: given, followUps: wanted } = (body ?? {}) as Record<string, unknown>;
   if (!Array.isArray(list) || list.length === 0) return '`messages` must be a non-empty array.';
   if (list.length > CHAT_LIMITS.maxMessages) return `At most ${CHAT_LIMITS.maxMessages} messages are allowed.`;
 
   const messages: ChatMessage[] = [];
   let total = 0;
   for (const item of list) {
-    const { role, content } = (item ?? {}) as { role?: unknown; content?: unknown };
+    const { role, content, followUps: suggested } = (item ?? {}) as Record<string, unknown>;
     // 'system'은 받지 않는다. 지시문은 서버(config.ts)에서만 정한다.
     if (role !== 'user' && role !== 'assistant') return 'Each message needs role "user" or "assistant".';
     if (typeof content !== 'string' || !content.trim()) return 'Each message needs non-empty text content.';
@@ -198,7 +210,9 @@ function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: s
     if (content.length > limit) return `A ${role} message can be at most ${limit} characters.`;
 
     total += content.length;
-    messages.push({ role, content });
+    // 지난 답변에 붙어 왔던 제안. 형식이 틀렸다고 요청을 돌려보내지는 않는다 (맞는 것만 쓴다).
+    const followUps = role === 'assistant' ? readFollowUps(suggested) : [];
+    messages.push(followUps.length > 0 ? { role, content, followUps } : { role, content });
   }
 
   if (total > CHAT_LIMITS.maxTotalChars) return `Messages can total at most ${CHAT_LIMITS.maxTotalChars} characters.`;
@@ -206,7 +220,7 @@ function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: s
 
   // 대화 id는 기록을 묶는 데만 쓰므로, 형식이 틀렸다고 요청을 돌려보내지는 않는다.
   const conversation = typeof given === 'string' && CONVERSATION_ID.test(given) ? given : '';
-  return { messages, conversation };
+  return { messages, conversation, followUps: wanted === true };
 }
 
 /** 질문할 때 보고 있던 페이지의 경로. 브라우저가 보내는 Referer 헤더에서 경로만 꺼낸다 (?뒤는 버린다). */

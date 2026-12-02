@@ -26,6 +26,12 @@ export interface UiMessage {
   answerToken?: string;
   /** 방문자가 이 답변에 남긴 평가. 남기지 않았으면 없다 */
   rating?: ChatRating;
+  /**
+   * 답변에만 있다. 이어서 물어볼 만한 질문 (서버가 답변 끝에 덧붙여 보낸다. 없을 수도 있다).
+   * 화면에는 가장 최근 답변의 것만 버튼으로 보이고, 다음 질문을 보낼 때는 지난 답변의 것도 서버에 돌려준다
+   * (같은 질문을 다시 제안받지 않기 위해서다). 방문자가 중간에 멈춘 답변에는 없다.
+   */
+  followUps?: string[];
 }
 
 export function useChat(endpoint: string) {
@@ -66,12 +72,14 @@ export function useChat(endpoint: string) {
 
     let received = '';
     try {
-      const request = buildRequestMessages(history.map(({ role, content }) => ({ role, content })));
+      const request = buildRequestMessages(history.map(({ role, content, followUps }) => ({ role, content, followUps })));
       conversationRef.current ||= newConversationId();
-      const body = { messages: request, conversation: conversationRef.current };
+      // followUps: true — 답변 뒤에 후속 질문을 덧붙여 달라고 청한다.
+      const body = { messages: request, conversation: conversationRef.current, followUps: true };
       const listeners = {
         usage: setUsage,
         answer: (answerToken: string) => patch(answerId, (message) => ({ ...message, answerToken })),
+        followUps: (followUps: string[]) => patch(answerId, (message) => ({ ...message, followUps })),
       };
       for await (const piece of streamChat(endpoint, body, controller.signal, listeners)) {
         received += piece;
@@ -82,8 +90,10 @@ export function useChat(endpoint: string) {
     } catch (error) {
       if (controller.signal.aborted) {
         // 사용자가 멈춤: 받은 데까지 남긴다. 아무것도 못 받았으면 빈 말풍선을 지운다.
-        // 끝까지 받지 못한 답변은 평가하지 않으므로 표를 버린다.
-        if (received.trim()) patch(answerId, (message) => ({ ...message, state: 'done', answerToken: undefined }));
+        // 끝까지 받지 못한 답변은 평가하지 않으므로 표를 버린다. 후속 질문도 붙이지 않는다.
+        if (received.trim()) {
+          patch(answerId, (message) => ({ ...message, state: 'done', answerToken: undefined, followUps: undefined }));
+        }
         else setMessages((list) => list.filter((message) => message.id !== answerId));
       } else {
         const failure: ChatFailure = error instanceof ChatApiError ? error.failure : 'network';

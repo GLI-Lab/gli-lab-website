@@ -5,7 +5,8 @@
 # 모델에 보내는 지시문은 이 순서로 만들어진다 (src/lib/chat/config.ts의 buildSystemPrompt).
 #   1. instructions
 #   2. "# Lab information" 아래에: sections의 구역들, 그다음 다른 yaml에서 자동으로 만든 구역 (지금은 현재 멤버 목록)
-#   3. 오늘 날짜 한 줄 (한국 시간. 코드가 요청마다 만든다)
+#   3. 후속 질문 규칙 (답변 아래에 뜨는 질문 버튼용. 이 파일이 아니라 코드에 있다: src/lib/chat/followUps.ts)
+#   4. 오늘 날짜 한 줄 (한국 시간. 코드가 요청마다 만든다)
 # 읽는 곳: src/data/loaders/chatContextLoader.ts. 지금 들어가는 내용과 분량은 src/data/README.md의 6)에 표로 있다.
 #
 # 적을 때 지킬 것

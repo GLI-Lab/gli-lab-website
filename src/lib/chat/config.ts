@@ -1,3 +1,6 @@
+import { CHAT_FOLLOW_UPS } from './contract';
+import { FOLLOW_UP_INSTRUCTIONS } from './followUps';
+
 /**
  * 챗봇 API의 설정. 서버 전용.
  *
@@ -66,15 +69,18 @@ const NO_INFORMATION_INSTRUCTIONS = [
 ].join('\n');
 
 /**
- * 모델에 항상 먼저 주는 지시문을 만든다. 순서는 규칙, 연구실 정보, 오늘 날짜다.
+ * 모델에 항상 먼저 주는 지시문을 만든다. 순서는 규칙, 연구실 정보, 후속 질문 규칙, 오늘 날짜다.
  *
  *   1. 규칙: 넘겨받은 instructions.
  *   2. "# Lab information" 아래에 넘겨받은 연구실 정보.
- *      둘 중 하나라도 없으면 1·2 대신 NO_INFORMATION_INSTRUCTIONS 하나만 쓴다.
- *   3. 오늘 날짜 한 줄 (한국 시간, todayLine). 붙이지 않으면 모델은 오늘이 며칠인지 모르거나,
+ *      둘 중 하나라도 없으면 1·2·3 대신 NO_INFORMATION_INSTRUCTIONS 하나만 쓴다.
+ *   3. 후속 질문 규칙 (followUps.ts의 FOLLOW_UP_INSTRUCTIONS): 답변 끝에 이어서 물을 만한 질문을 정해진 형식으로 적게 한다.
+ *      서버가 그 부분을 떼어 위젯에 따로 보낸다. 넘겨받는 규칙이 아니라 코드에 있다 (형식을 코드가 읽기 때문이다).
+ *      연구실 정보로 답할 수 있는 질문만 제안하게 하므로, 연구실 정보가 없을 때(대비용 지시문)는 붙이지 않는다.
+ *   4. 오늘 날짜 한 줄 (한국 시간, todayLine). 붙이지 않으면 모델은 오늘이 며칠인지 모르거나,
  *      모델 API가 알려 주는 UTC 날짜를 써서 한국의 자정부터 오전 9시까지 하루 전 날짜를 말한다.
  *
- * 규칙과 연구실 정보는 요청마다 같은 글이라 모델 API의 프롬프트 캐시가 그대로 적용된다.
+ * 1~3은 요청마다 같은 글이라 모델 API의 프롬프트 캐시가 그대로 적용된다.
  * 하루에 한 번 바뀌는 날짜는 맨 뒤에 두어 그 앞부분의 캐시를 깨지 않는다.
  *
  * @param now 지금 시각 (ms). 날짜를 정하는 데 쓴다. 넘기지 않으면 부르는 순간의 시각
@@ -85,7 +91,8 @@ export function buildSystemPrompt(parts: ChatPromptParts = {}, now: number = Dat
   if (!instructions || !labInformation) {
     return [NO_INFORMATION_INSTRUCTIONS, '', todayLine(now)].join('\n');
   }
-  return [instructions, '', '# Lab information', labInformation, '', todayLine(now)].join('\n');
+  const followUps = CHAT_FOLLOW_UPS.count > 0 ? [FOLLOW_UP_INSTRUCTIONS, ''] : [];
+  return [instructions, '', '# Lab information', labInformation, '', ...followUps, todayLine(now)].join('\n');
 }
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;

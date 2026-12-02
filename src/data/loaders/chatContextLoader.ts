@@ -9,7 +9,7 @@ import type { ChatContext, ChatContextSection, ProfileData } from './types';
 /**
  * 챗봇 지시문의 재료를 만든다: 챗봇이 따르는 규칙과, 챗봇에 알려 주는 연구실 정보. 서버 전용.
  *
- * 만든 것은 `src/app/api/chat/route.ts`가 챗봇 API에 넘기고, API가 "규칙, # Lab information, 오늘 날짜" 순서로 이어 붙여
+ * 만든 것은 `src/app/api/chat/route.ts`가 챗봇 API에 넘기고, API가 "규칙, # Lab information, 후속 질문 규칙, 오늘 날짜" 순서로 이어 붙여
  * 모델에 보낸다 (`src/lib/chat/config.ts`의 buildSystemPrompt). 챗봇은 연구실 정보에 들어간 것만 확인된 사실로 쓴다.
  * 무엇이 들어가는지와 분량은 `src/data/README.md`의 6)에 표로 정리해 둔다. 구역을 더하거나 빼면 그 표도 고친다.
  *
