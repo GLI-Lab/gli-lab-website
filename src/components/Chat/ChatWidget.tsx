@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
+import { LuMaximize2, LuMinimize2 } from 'react-icons/lu';
 
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
@@ -48,16 +49,38 @@ import { useChat, type UiMessage } from './useChat';
  * 화면이 메인 커버(1600px)보다 넉넉히 넓으면 화면 오른쪽 끝을 따라가지 않고 커버 바로 오른쪽에 선다. ScrollToTop 버튼도 같다
  * (`src/lib/cornerInset.ts`).
  *
- * 넓은 화면에서는 대화창의 왼쪽·위쪽 가장자리(또는 왼쪽 위 모서리)를 끌어 크기를 키울 수 있다. 기본 크기의 두 배까지,
- * 그리고 화면에 들어가는 만큼까지다. 대화창이 오른쪽 아래에 붙어 있어서 왼쪽과 위로만 늘어난다. 바꾼 크기는 창을 닫았다 열어도 남고,
+ * 넓은 화면에서는 대화창의 왼쪽·위쪽 가장자리(또는 왼쪽 위 모서리)를 끌어 크기를 바꿀 수 있다. 기본 크기의 3/4부터, 폭은 1.5배
+ * 높이는 두 배까지, 그리고 화면에 들어가는 만큼까지다. 대화창이 오른쪽 아래에 붙어 있어서 왼쪽과 위쪽 가장자리만 움직인다. 바꾼 크기는 창을 닫았다 열어도 남고,
  * 새로고침하면 기본 크기로 돌아간다.
+ * 머리말의 "크게 보기" 버튼은 한 번에 가장 큰 크기로 키우고, 다시 누르면 누르기 전의 크기로 되돌린다. 버튼은 머리말 오른쪽에 있다:
+ * 대화창의 오른쪽은 움직이지 않아서, 크기가 바뀌어도 버튼의 가로 위치는 그대로다 (창이 위로 커지면 버튼도 그만큼 올라간다).
  *
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
  */
 export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpoint?: string }) {
   const [open, setOpen] = useState(false);
-  // 사용자가 끌어서 바꾼 대화창 크기(px). 바꾼 적이 없으면 null이고 기본 크기를 쓴다. 창을 닫아도 남도록 여기서 든다.
+  // 사용자가 바꾼 대화창 크기(px). 바꾼 적이 없으면 null이고 기본 크기를 쓴다. 창을 닫아도 남도록 여기서 든다.
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
+  // "크게 보기" 버튼으로 가장 큰 크기가 되어 있는 동안에만 값이 있다: 버튼을 누르기 전의 크기 (null이면 기본 크기).
+  // 그 밖에는 undefined다. 가장자리를 끌어 크기를 바꾸면 undefined로 돌아간다 (더는 "버튼으로 키운 상태"가 아니다).
+  const [sizeBeforeMax, setSizeBeforeMax] = useState<PanelSize | null | undefined>(undefined);
+
+  const resizeByDrag = (size: PanelSize) => {
+    setPanelSize(size);
+    setSizeBeforeMax(undefined);
+  };
+  /** "크게 보기" 버튼: 가장 큰 크기로 키우거나, 키우기 전의 크기로 되돌린다. maxSize는 지금 화면에서 가질 수 있는 가장 큰 크기다 */
+  const toggleMaxSize = (maxSize: PanelSize) => {
+    if (sizeBeforeMax !== undefined) {
+      setPanelSize(sizeBeforeMax);
+      setSizeBeforeMax(undefined);
+      return;
+    }
+    // 끌어서 이미 가장 크게 키워 둔 상태면, 되돌아갈 크기는 기본 크기로 한다 (같은 크기로 되돌아가면 눌러도 아무 일이 없다).
+    const alreadyMax = panelSize !== null && Math.abs(panelSize.w - maxSize.w) < 1 && Math.abs(panelSize.h - maxSize.h) < 1;
+    setSizeBeforeMax(alreadyMax ? null : panelSize);
+    setPanelSize(maxSize);
+  };
   // 대화는 여기서 들고 있어서, 창을 닫았다 열어도 남아 있다.
   const chat = useChat(endpoint);
   const narrow = useNarrowScreen();
@@ -198,7 +221,17 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
           화면 키보드가 올라와 있는 동안 화면이 시트의 아래 끝보다 더 위로 밀리면 (브라우저에 따라 손으로 끌어 올릴 수 있다),
           시트 아래에 뒤의 페이지 대신 이것이 보인다. */}
       {open && <div aria-hidden="true" className="fixed inset-x-0 top-full z-[130] h-screen bg-white sm:hidden" />}
-      {open && <ChatPanel chat={chat} narrow={narrow} panelRef={panelRef} onClose={close} onResize={setPanelSize} />}
+      {open && (
+        <ChatPanel
+          chat={chat}
+          narrow={narrow}
+          panelRef={panelRef}
+          maximized={sizeBeforeMax !== undefined}
+          onClose={close}
+          onResize={resizeByDrag}
+          onToggleMaxSize={toggleMaxSize}
+        />
+      )}
       {/* mascot이 ready가 되는 것은 브라우저에서 그림을 받은 뒤다. 그래서 여기서는 브라우저 언어를 읽어도 된다 (pickStrings). */}
       {mascot === 'ready' && (
         <ChatMascot
@@ -270,14 +303,39 @@ interface PanelSize {
 }
 
 /**
- * 넓은 화면에서 대화창의 기본 크기(rem)와, 끌어서 키울 수 있는 최대 배율.
+ * 넓은 화면에서 대화창의 기본 크기(rem)와, 끌어서 줄이고 키울 수 있는 배율. 줄일 때는 폭과 높이 모두 기본 크기의 3/4까지(297x445.5px),
+ * 키울 때는 폭은 1.5배(594px), 높이는 두 배(1188px)까지다. 폭까지 두 배로 키우면 글줄이 너무 길어져 읽기 어렵다.
  * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (24.75rem = 396px, 37.125rem = 594px).
  */
 const PANEL_WIDTH_REM = 24.75;
 const PANEL_HEIGHT_REM = 37.125;
-const PANEL_MAX_SCALE = 2;
+const PANEL_MIN_SCALE = 0.75;
+const PANEL_MAX_WIDTH_SCALE = 1.5;
+const PANEL_MAX_HEIGHT_SCALE = 2;
 
 type ResizeEdge = 'left' | 'top' | 'corner';
+
+/**
+ * 넓은 화면에서 대화창이 지금 가질 수 있는 가장 작은 크기와 가장 큰 크기 (px). 기본 크기의 3/4부터, 폭은 1.5배 높이는 두 배까지다.
+ * 다만 화면에 들어가는 한도는 넘지 않는다: 위쪽에 2rem, 왼쪽에 0.75rem을 남긴다 (대화창 className의 높이·최대 폭과 같은 값).
+ * 화면이 아주 작으면 그 한도가 3/4 크기보다도 작다.
+ */
+function panelLimits(panel: HTMLElement): { min: PanelSize; max: PanelSize } {
+  const rect = panel.getBoundingClientRect();
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const roomAbove = rect.bottom - 2 * rem;
+  const roomLeft = rect.right - 0.75 * rem;
+  const baseW = PANEL_WIDTH_REM * rem;
+  const baseH = PANEL_HEIGHT_REM * rem;
+  const min = { w: Math.min(baseW * PANEL_MIN_SCALE, roomLeft), h: Math.min(baseH * PANEL_MIN_SCALE, roomAbove) };
+  return {
+    min,
+    max: {
+      w: Math.max(min.w, Math.min(baseW * PANEL_MAX_WIDTH_SCALE, roomLeft)),
+      h: Math.max(min.h, Math.min(baseH * PANEL_MAX_HEIGHT_SCALE, roomAbove)),
+    },
+  };
+}
 
 /**
  * 좁은 화면에서 시트를 끌어 내려 닫는 기준.
@@ -359,8 +417,10 @@ function ChatPanel({
   chat,
   narrow,
   panelRef,
+  maximized,
   onClose,
   onResize,
+  onToggleMaxSize,
 }: {
   chat: ReturnType<typeof useChat>;
   /** 좁은 화면(폰)인지. 그때는 입력창이 위에 오고 대화가 최신 것부터 놓인다 (ChatWidget의 머리말 참고) */
@@ -371,6 +431,10 @@ function ChatPanel({
   onClose: (sheetOffset?: number) => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
   onResize: (size: PanelSize) => void;
+  /** "크게 보기" 버튼으로 가장 큰 크기가 되어 있는지. 그동안 버튼은 "원래 크기로"가 된다 */
+  maximized: boolean;
+  /** "크게 보기" 버튼을 누르면 부른다. 지금 화면에서 가질 수 있는 가장 큰 크기를 넘긴다 */
+  onToggleMaxSize: (maxSize: PanelSize) => void;
 }) {
   const [t] = useState(pickStrings);
   const [draft, setDraft] = useState('');
@@ -485,12 +549,6 @@ function ChatPanel({
     event.currentTarget.setPointerCapture(event.pointerId);
 
     const rect = panel.getBoundingClientRect();
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // 화면에 들어가는 한도: 위쪽에 2rem, 왼쪽에 0.75rem을 남긴다 (대화창 className의 높이·최대 폭과 같은 값).
-    const roomAbove = rect.bottom - 2 * rem;
-    const roomLeft = rect.right - 0.75 * rem;
-    const baseW = PANEL_WIDTH_REM * rem;
-    const baseH = Math.min(PANEL_HEIGHT_REM * rem, roomAbove);
     resizeRef.current = {
       edge,
       pointerId: event.pointerId,
@@ -498,11 +556,7 @@ function ChatPanel({
       startY: event.clientY,
       startW: rect.width,
       startH: rect.height,
-      min: { w: baseW, h: baseH },
-      max: {
-        w: Math.max(baseW, Math.min(baseW * PANEL_MAX_SCALE, roomLeft)),
-        h: Math.max(baseH, Math.min(PANEL_HEIGHT_REM * rem * PANEL_MAX_SCALE, roomAbove)),
-      },
+      ...panelLimits(panel),
     };
   };
 
@@ -514,11 +568,23 @@ function ChatPanel({
       w: drag.edge === 'top' ? drag.startW : clamp(drag.startW + drag.startX - event.clientX, drag.min.w, drag.max.w),
       h: drag.edge === 'left' ? drag.startH : clamp(drag.startH + drag.startY - event.clientY, drag.min.h, drag.max.h),
     });
-    // 맨 아래를 보고 있었다면 높이가 바뀐 뒤에도 맨 아래에 붙여 둔다.
+    keepBottomInView();
+  };
+
+  /** 대화창의 높이가 바뀐 뒤에 부른다. 맨 아래(최신 대화)를 보고 있었다면 계속 맨 아래가 보이게 한다. */
+  const keepBottomInView = () => {
     requestAnimationFrame(() => {
       const list = listRef.current;
       if (list && stickToBottom.current) list.scrollTop = list.scrollHeight;
     });
+  };
+
+  // "크게 보기" 버튼. 지금 화면에서 가질 수 있는 가장 큰 크기를 재서 넘긴다 (키울지 되돌릴지는 ChatWidget이 정한다).
+  const toggleMaxSize = () => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    onToggleMaxSize(panelLimits(panel).max);
+    keepBottomInView();
   };
 
   const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -829,6 +895,17 @@ function ChatPanel({
               <span className="sr-only">{t.usageDetail(usage.limit - usage.remaining, usage.limit)}</span>
             </span>
           )}
+          {/* 크게 보기 ↔ 원래 크기로. 넓은 화면에만 있다 (좁은 화면의 시트는 크기가 정해져 있다).
+              지우기·닫기 버튼과 같은 크기의 누르는 곳을 쓰도록 아이콘을 조금 작게 그린다. */}
+          <button
+            type="button"
+            onClick={toggleMaxSize}
+            aria-label={maximized ? t.restoreSize : t.enlarge}
+            title={maximized ? t.restoreSize : t.enlarge}
+            className="hidden rounded-md p-1.5 transition hover:bg-white/15 sm:block"
+          >
+            <span className="flex h-[18px] w-[18px] items-center justify-center">{maximized ? <LuMinimize2 size={15} /> : <LuMaximize2 size={15} />}</span>
+          </button>
           <button
             type="button"
             onClick={chat.reset}
@@ -933,6 +1010,9 @@ interface Strings {
   usageDetail: (used: number, limit: number) => string;
   send: string;
   stop: string;
+  /** 머리말의 크기 버튼 (넓은 화면): 가장 큰 크기로 키우기, 키우기 전의 크기로 되돌리기 */
+  enlarge: string;
+  restoreSize: string;
   reset: string;
   close: string;
   failures: Record<ChatFailure, string>;
@@ -950,6 +1030,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     usageDetail: (used, limit) => `오늘 보낸 질문 ${used}건, 하루 한도 ${limit}건`,
     send: '보내기',
     stop: '답변 멈추기',
+    enlarge: '크게 보기',
+    restoreSize: '원래 크기로',
     reset: '대화 지우기',
     close: '닫기',
     failures: {
@@ -971,6 +1053,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     usageDetail: (used, limit) => `${used} of ${limit} questions used today`,
     send: 'Send',
     stop: 'Stop',
+    enlarge: 'Enlarge',
+    restoreSize: 'Restore size',
     reset: 'Clear conversation',
     close: 'Close',
     failures: {
