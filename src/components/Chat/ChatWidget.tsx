@@ -1,7 +1,15 @@
 "use client"
 
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT } from '@/lib/chat/contract';
@@ -21,7 +29,19 @@ import { useChat, type UiMessage } from './useChat';
  *   헤더(65)·모바일 메뉴(70)·모달(80, 90)과 링크에 마우스를 올리면 뜨는 카드(HoverCardLink의 120)보다 위다.
  *   토스트(tailwind.config.ts의 zIndex.toast, 1000)만 그 위에 온다. 캐릭터와 대화창은 값이 같고, 뒤에 그리는 캐릭터가 위다.
  * 캐릭터의 자리는 화면 오른쪽 아래 구석이다 (오른쪽 여백 24px). ScrollToTop 버튼이 보이는 동안에는 그 자리를 내주고 버튼 바로 왼쪽에 선다
- * (오른쪽 여백 74px, 좁은 화면에서는 70px). 대화창은 캐릭터 키만큼 위에 뜬다.
+ * (오른쪽 여백 74px, 좁은 화면에서는 70px). 넓은 화면에서 대화창은 캐릭터 키만큼 위에 뜬다.
+ *
+ * 좁은 화면(폰, 폭 640px 미만)에서는 대화창이 아래에서 올라오는 시트다 (동영상 앱의 댓글 창처럼). 좌우와 아래가 화면에 붙고
+ * 높이는 화면의 85%다. 뒤는 어둡게 덮이고(누르면 닫힌다) 뒤의 페이지 스크롤이 잠긴다. 머리말이나 (맨 위에 있는) 대화 목록을 잡고
+ * 아래로 끌어 내려도 닫힌다.
+ * 시트 안의 순서가 넓은 화면과 반대다: 입력창이 머리말 바로 아래에 있고, 대화는 그 밑으로 최신 말풍선부터 거꾸로 놓인다
+ * (맨 위가 최신 답, 그 아래가 그 질문, …, 맨 아래가 인사말).
+ *   까닭은 화면 키보드다. 브라우저는 누른 입력칸이 키보드에 가려질 때 화면 전체를 위로 민다 (대화창이 통째로 떠오른다).
+ *   입력창이 위에 있으면 가려지지 않아 아무것도 움직이지 않고, 키보드는 시트의 아래쪽을 덮기만 한다.
+ *   그 아래쪽에 최신 답변이 놓이면 가려지므로, 최신 대화를 입력창 바로 밑에 둔다.
+ *   (키보드 높이에 맞춰 코드로 창을 옮기는 방법은 쓰지 않는다. 높이는 키보드가 다 올라온 뒤에야 알 수 있어 창이 한 박자 늦게 움직인다.)
+ * 캐릭터는 시트가 열려 있어도 제자리(화면 오른쪽 아래 구석)에서 시트 위에 보인다. 그 밑은 가장 오래된 대화다. 누르면 대화창이 닫힌다.
+ *   시트가 ScrollToTop 버튼을 덮으므로, 그동안에는 버튼 옆이 아니라 구석에 선다.
  * 화면이 메인 커버(1600px)보다 넉넉히 넓으면 화면 오른쪽 끝을 따라가지 않고 커버 바로 오른쪽에 선다. ScrollToTop 버튼도 같다
  * (`src/lib/cornerInset.ts`).
  *
@@ -37,8 +57,9 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   // 대화는 여기서 들고 있어서, 창을 닫았다 열어도 남아 있다.
   const chat = useChat(endpoint);
-  // ScrollToTop 버튼이 보이면 구석 자리를 내준다.
-  const cornerTaken = useScrollToTopVisible();
+  const narrow = useNarrowScreen();
+  // ScrollToTop 버튼이 보이면 구석 자리를 내준다. 좁은 화면에서 대화창이 열려 있는 동안은 예외다: 시트가 버튼을 덮어서 구석이 비어 있다.
+  const cornerTaken = useScrollToTopVisible() && !(open && narrow);
   const launcherRef = useRef<HTMLButtonElement>(null);
   // 관리자 화면에서는 띄우지 않는다. 캐릭터가 표 오른쪽 끝의 수정·삭제 버튼을 가리기 때문이다.
   // 대화는 이 컴포넌트가 계속 들고 있으므로, 다른 페이지로 나가면 하던 대화가 그대로 다시 보인다.
@@ -61,27 +82,15 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
 
   // 좁은 화면(폰)에서는 대화창이 화면을 거의 다 덮는다. 열려 있는 동안 뒤의 페이지가 손가락을 따라 움직이지 않게 스크롤을 잠근다.
   // 사이트의 다른 모달(갤러리, 프로필)과 같은 방법이다. 잠그기 전의 값을 기억했다가 그대로 되돌려, 모달 위에서 열고 닫아도 모달의 잠금을 풀지 않는다.
+  // 화면을 돌리거나 창 폭을 바꿔 넓은 화면이 되면 잠금이 풀린다 (narrow가 바뀐다).
   useEffect(() => {
-    if (!open || hidden) return;
-    const narrow = window.matchMedia(`(max-width: ${SCROLL_LOCK_BELOW_PX - 1}px)`);
-    let previous: string | null = null;
-    const sync = () => {
-      if (narrow.matches && previous === null) {
-        previous = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-      } else if (!narrow.matches && previous !== null) {
-        document.body.style.overflow = previous;
-        previous = null;
-      }
-    };
-    sync();
-    // 화면을 돌리거나 창 폭을 바꿔 넓은 화면이 되면 잠금을 푼다.
-    narrow.addEventListener('change', sync);
+    if (!open || hidden || !narrow) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      narrow.removeEventListener('change', sync);
-      if (previous !== null) document.body.style.overflow = previous;
+      document.body.style.overflow = previous;
     };
-  }, [open, hidden]);
+  }, [open, hidden, narrow]);
 
   const toggle = () => setOpen((value) => !value);
   const close = () => {
@@ -118,7 +127,21 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
         if (open && event.key === 'Escape') close();
       }}
     >
-      {open && <ChatPanel chat={chat} onClose={close} onResize={setPanelSize} />}
+      {/* 좁은 화면에서는 대화창이 모달이다. 갤러리·프로필 모달처럼 뒤를 어둡게 덮고 (같은 색), 그 바탕을 누르면 닫힌다.
+          넓은 화면에서는 그리지 않는다 (sm:hidden): 대화창이 구석에 떠 있고 옆의 페이지를 계속 쓸 수 있다. */}
+      {open && (
+        <div
+          aria-hidden="true"
+          onClick={close}
+          className="fixed inset-0 z-[130] sm:hidden"
+          style={{ backgroundColor: 'rgba(0,0,0,0.75)' }}
+        />
+      )}
+      {/* 시트 아래로 이어지는 흰 바탕. 평소에는 화면 밖(바로 아래)에 있어 보이지 않는다.
+          화면 키보드가 올라와 있는 동안 화면이 시트의 아래 끝보다 더 위로 밀리면 (브라우저에 따라 손으로 끌어 올릴 수 있다),
+          시트 아래에 뒤의 페이지 대신 이것이 보인다. */}
+      {open && <div aria-hidden="true" className="fixed inset-x-0 top-full z-[130] h-screen bg-white sm:hidden" />}
+      {open && <ChatPanel chat={chat} narrow={narrow} onClose={close} onResize={setPanelSize} />}
       {/* mascot이 ready가 되는 것은 브라우저에서 그림을 받은 뒤다. 그래서 여기서는 브라우저 언어를 읽어도 된다 (pickStrings). */}
       {mascot === 'ready' && (
         <ChatMascot
@@ -161,8 +184,27 @@ const CORNER_RIGHT = `calc(${CORNER_INSET} + 1.5rem)`;
 const SEAT_IN_CORNER = { '--chat-right': CORNER_RIGHT, '--chat-seat': CORNER_RIGHT } as CSSProperties;
 const SEAT_BESIDE_BUTTON = { '--chat-right': CORNER_RIGHT, '--chat-seat': `calc(${CORNER_INSET} + var(--chat-beside, 4.625rem))` } as CSSProperties;
 
-/** 이 폭(px)보다 좁은 화면에서는 대화창이 열린 동안 뒤의 페이지 스크롤을 잠근다. 대화창이 화면 폭에 맞춰지는 기준(sm)과 같다. */
-const SCROLL_LOCK_BELOW_PX = 640;
+/**
+ * 이 폭(px)보다 좁으면 "좁은 화면(폰)"이다. 대화창 className의 `sm:`(Tailwind의 sm = 640px)과 같은 기준이어야 한다:
+ * 시트의 겉모양은 className이, 시트 안의 순서와 스크롤 잠금은 아래의 useNarrowScreen이 정한다.
+ */
+const NARROW_BELOW_PX = 640;
+const NARROW_QUERY = `(max-width: ${NARROW_BELOW_PX - 1}px)`;
+
+function subscribeNarrow(onChange: () => void) {
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+/** 지금 좁은 화면(폰)인지. 화면을 돌리거나 창 폭을 바꾸면 따라 바뀐다. 서버에서 그릴 때는 넓은 화면으로 본다. */
+function useNarrowScreen(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false,
+  );
+}
 
 /** 사용자가 끌어서 정한 대화창 크기 (px) */
 interface PanelSize {
@@ -172,13 +214,75 @@ interface PanelSize {
 
 /**
  * 넓은 화면에서 대화창의 기본 크기(rem)와, 끌어서 키울 수 있는 최대 배율.
- * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (23.5rem, 37.125rem = 594px).
+ * 기본 크기는 대화창 className의 `--chat-w`, `--chat-h` 기본값과 같아야 한다 (24.75rem = 396px, 37.125rem = 594px).
  */
-const PANEL_WIDTH_REM = 23.5;
+const PANEL_WIDTH_REM = 24.75;
 const PANEL_HEIGHT_REM = 37.125;
 const PANEL_MAX_SCALE = 2;
 
 type ResizeEdge = 'left' | 'top' | 'corner';
+
+/**
+ * 좁은 화면에서 시트를 끌어 내려 닫는 기준.
+ *   SHEET_DISMISS_PX        이만큼(px) 넘게 끌어 내리고 놓으면 닫힌다
+ *   SHEET_FLICK_PX_PER_MS   덜 내렸어도 이 빠르기(px/ms)보다 빠르게 아래로 튕기면 닫힌다
+ *   SHEET_FLICK_MIN_PX      다만 이만큼(px)은 움직였어야 튕긴 것으로 본다 (살짝 건드린 것은 아니다)
+ *   SHEET_FLICK_WITHIN_MS   마지막으로 움직인 뒤 이 시간(ms) 안에 놓아야 튕긴 것이다
+ */
+const SHEET_DISMISS_PX = 120;
+const SHEET_FLICK_PX_PER_MS = 0.5;
+const SHEET_FLICK_MIN_PX = 24;
+const SHEET_FLICK_WITHIN_MS = 100;
+
+/** 시트를 끄는 중의 정보: 시작한 곳, 그리고 놓는 순간의 빠르기를 알기 위한 직전 위치·시각 (px, ms, px/ms) */
+interface SheetDrag {
+  startY: number;
+  lastY: number;
+  lastTime: number;
+  speed: number;
+}
+
+function startSheetDrag(y: number, time: number): SheetDrag {
+  return { startY: y, lastY: y, lastTime: time, speed: 0 };
+}
+
+/** 끄는 동안: 시트를 손가락 위치로 옮긴다. state를 거치지 않고 시트에 바로 적는다 (움직일 때마다 대화창 전체를 다시 그리지 않게). */
+function dragSheetTo(panel: HTMLElement, drag: SheetDrag, y: number, time: number) {
+  const elapsed = time - drag.lastTime;
+  if (elapsed > 0) {
+    drag.speed = (y - drag.lastY) / elapsed;
+    drag.lastY = y;
+    drag.lastTime = time;
+  }
+  // 위로는 끌려 올라가지 않는다.
+  panel.style.transform = `translateY(${Math.max(0, y - drag.startY)}px)`;
+}
+
+/**
+ * 놓았을 때: 충분히 내렸거나 아래로 튕겼으면 화면 밖까지 마저 내려간 뒤 close를 부르고, 아니면 제자리로 돌아온다.
+ * @param canceled 놓은 것이 아니라 브라우저가 터치를 가져갔다. 그때는 닫지 않는다
+ */
+function endSheetDrag(panel: HTMLElement, drag: SheetDrag, y: number, time: number, canceled: boolean, close: () => void) {
+  const moved = Math.max(0, y - drag.startY);
+  // 손가락을 멈췄다가 놓았으면 튕긴 것이 아니다.
+  const speed = time - drag.lastTime > SHEET_FLICK_WITHIN_MS ? 0 : drag.speed;
+  const dismiss = !canceled && (moved > SHEET_DISMISS_PX || (moved > SHEET_FLICK_MIN_PX && speed > SHEET_FLICK_PX_PER_MS));
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const from = { transform: `translateY(${moved}px)` };
+
+  if (!dismiss) {
+    panel.style.transform = '';
+    if (moved > 0 && !reduceMotion) panel.animate([from, { transform: 'translateY(0)' }], { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+    return;
+  }
+  if (reduceMotion) {
+    close();
+    return;
+  }
+  // 닫히면 시트가 사라지므로 적어 둔 위치를 지울 필요가 없다.
+  panel.style.transform = 'translateY(100%)';
+  panel.animate([from, { transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in' }).onfinish = close;
+}
 
 /** 입력칸이 늘어나는 최대 높이(px). 넘으면 입력칸 안에서 스크롤된다. */
 const INPUT_MAX_HEIGHT = 120;
@@ -189,10 +293,13 @@ const INPUT_MAX_HEIGHT = 120;
  */
 function ChatPanel({
   chat,
+  narrow,
   onClose,
   onResize,
 }: {
   chat: ReturnType<typeof useChat>;
+  /** 좁은 화면(폰)인지. 그때는 입력창이 위에 오고 대화가 최신 것부터 놓인다 (ChatWidget의 머리말 참고) */
+  narrow: boolean;
   onClose: () => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
   onResize: (size: PanelSize) => void;
@@ -206,8 +313,10 @@ function ChatPanel({
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  /** 목록이 맨 아래에 붙어 있는지. 사용자가 위로 올려 읽는 중이면 새 글자가 와도 끌어내리지 않는다. */
+  /** 넓은 화면: 목록이 맨 아래(최신 대화)에 붙어 있는지. 사용자가 위로 올려 읽는 중이면 새 글자가 와도 끌어내리지 않는다. */
   const stickToBottom = useRef(true);
+  /** 좁은 화면: 방금 질문을 보냈는지. 그 질문이 그려지면 목록을 맨 위(최신 대화)로 올린다. */
+  const jumpToTop = useRef(false);
 
   // 열리면 바로 입력할 수 있게 입력칸에 포커스를 둔다.
   // 터치 기기에서는 두지 않는다: 화면 키보드가 올라와 대화창을 가린다. 그때는 대화창 자체에 두고, 입력칸을 누르면 키보드가 올라온다.
@@ -216,11 +325,37 @@ function ChatPanel({
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
   }, []);
 
+  // 화면 배치가 정해지거나 바뀌면 (열릴 때, 화면을 돌릴 때) 최신 대화가 있는 쪽 끝을 보여 준다: 넓은 화면은 맨 아래, 좁은 화면은 맨 위.
   useEffect(() => {
     const list = listRef.current;
-    if (list && stickToBottom.current) list.scrollTop = list.scrollHeight;
-    // showExamples: 예시 질문을 펼치고 접으면 대화 목록의 높이가 바뀐다. 맨 아래를 보고 있었으면 계속 맨 아래가 보이게 한다.
-  }, [chat.messages, showExamples]);
+    if (!list) return;
+    stickToBottom.current = true;
+    list.scrollTop = narrow ? 0 : list.scrollHeight;
+  }, [narrow]);
+
+  // 넓은 화면: 맨 아래를 보고 있었으면 새 글자가 올 때마다 따라 내려간다.
+  //   showExamples: 예시 질문을 펼치고 접으면 대화 목록의 높이가 바뀐다. 그때도 계속 맨 아래가 보이게 한다.
+  // 좁은 화면: 답변이 입력창 바로 밑에서 아래로 자라므로 (질문을 밑으로 밀어낸다) 따라갈 것이 없다. 질문을 보낸 때에만 맨 위로 올린다
+  //   (지난 대화를 내려 읽다가 보냈으면 새 질문이 보이지 않는다).
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    if (!narrow) {
+      if (stickToBottom.current) list.scrollTop = list.scrollHeight;
+    } else if (jumpToTop.current) {
+      list.scrollTop = 0;
+    }
+    jumpToTop.current = false;
+  }, [chat.messages, showExamples, narrow]);
+
+  // 좁은 화면에서는 시트가 화면 아래에서 밀려 올라온다. "동작 줄이기"를 켠 사용자에게는 바로 나타난다.
+  // (넓은 화면의 떠오르는 움직임은 className의 sm:animate-fade-up이다.) 열릴 때 한 번만 한다.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || !window.matchMedia(NARROW_QUERY).matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    panel.animate([{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  }, []);
 
   // 입력칸 높이를 내용에 맞춘다.
   useEffect(() => {
@@ -230,12 +365,18 @@ function ChatPanel({
     input.style.height = `${Math.min(input.scrollHeight, INPUT_MAX_HEIGHT)}px`;
   }, [draft]);
 
+  /** 질문을 보낼 때 부른다. 보낸 질문과 그 답이 보이도록, 목록을 최신 대화 쪽 끝으로 옮기게 해 둔다 (옮기는 것은 위의 useEffect다). */
+  const showNewest = () => {
+    stickToBottom.current = true;
+    jumpToTop.current = true;
+  };
+
   // 보내기·멈춤 버튼은 누른 직후 서로 바뀌며 사라진다. 포커스가 사라진 버튼에 남으면 Esc와 Tab이 먹지 않으므로,
   // 누를 때마다 포커스를 입력칸으로 돌려놓는다.
   const submit = () => {
     inputRef.current?.focus();
     if (!draft.trim() || chat.busy) return;
-    stickToBottom.current = true;
+    showNewest();
     chat.send(draft);
     setDraft('');
   };
@@ -247,7 +388,7 @@ function ChatPanel({
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
     if (chat.busy) return;
     setShowExamples(false);
-    stickToBottom.current = true;
+    showNewest();
     chat.send(question);
   };
 
@@ -320,8 +461,107 @@ function ChatPanel({
   // 좁은 화면에서는 대화창이 페이지를 거의 다 덮는다. 답변 속의 사이트 링크를 누르면 창을 닫아, 옮겨 간 페이지가 보이게 한다.
   // 대화는 남아 있어서 다시 열면 이어진다. 넓은 화면에서는 창을 그대로 둔다 (옆의 페이지가 바뀌는 것이 보인다).
   const leaveForPage = () => {
-    if (window.matchMedia(`(max-width: ${SCROLL_LOCK_BELOW_PX - 1}px)`).matches) onClose();
+    if (narrow) onClose();
   };
+
+  // ---- 끌어 내려 닫기 (좁은 화면). 시트를 잡고 아래로 끌면 손가락을 따라 내려간다.
+  // 놓았을 때 충분히 내려와 있거나 (SHEET_DISMISS_PX) 아래로 빠르게 튕겼으면 (SHEET_FLICK_PX_PER_MS) 마저 내려가며 닫히고, 아니면 제자리로 돌아온다.
+  // 잡을 수 있는 곳은 둘이다. 시트를 옮기고 놓는 일은 둘이 같은 함수를 쓴다 (이 컴포넌트 위의 startSheetDrag, dragSheetTo, endSheetDrag).
+  //   머리말: 어디서든 끌 수 있다 (바로 아래의 포인터 처리). 버튼(지우기, 닫기)에서 시작한 것은 끌기로 치지 않는다.
+  //   대화 목록: 목록이 맨 위에 있을 때 아래로 끌면 시트가 내려온다. 그 밖에는 목록이 스크롤된다 (그 아래의 useEffect).
+  /** 머리말을 끄는 중의 정보 */
+  const headerDragRef = useRef<{ pointerId: number; drag: SheetDrag } | null>(null);
+
+  const startHeaderDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!narrow || event.button !== 0 || (event.target as Element).closest('button')) return;
+    // 포인터를 머리말에 붙잡아 둔다. 손가락이 머리말을 벗어나 내려가도 계속 따라온다.
+    event.currentTarget.setPointerCapture(event.pointerId);
+    headerDragRef.current = { pointerId: event.pointerId, drag: startSheetDrag(event.clientY, event.timeStamp) };
+  };
+
+  const moveHeaderDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const held = headerDragRef.current;
+    const panel = panelRef.current;
+    if (!held || !panel || event.pointerId !== held.pointerId) return;
+    dragSheetTo(panel, held.drag, event.clientY, event.timeStamp);
+  };
+
+  const endHeaderDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const held = headerDragRef.current;
+    const panel = panelRef.current;
+    if (!held || !panel || event.pointerId !== held.pointerId) return;
+    headerDragRef.current = null;
+    // pointercancel(브라우저가 터치를 가져감)은 놓은 것이 아니므로 닫지 않는다.
+    endSheetDrag(panel, held.drag, event.clientY, event.timeStamp, event.type !== 'pointerup', onClose);
+  };
+
+  // 대화 목록에서 끌기. 목록은 스크롤되는 곳이라 터치마다 "스크롤인지 끌기인지"를 첫 움직임에서 정한다:
+  // 터치를 시작할 때 목록이 맨 위에 있었고 손가락이 (옆보다) 아래로 움직이면 끌기, 아니면 스크롤이다. 한번 정하면 손을 뗄 때까지 바꾸지 않는다.
+  // 끌기로 정하면 브라우저의 스크롤을 막는다 (preventDefault). 그러려면 touchmove를 passive가 아니게 달아야 하는데,
+  // React의 onTouchMove는 passive라 막을 수 없어서 여기서 직접 단다.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+  useEffect(() => {
+    const list = listRef.current;
+    const panel = panelRef.current;
+    if (!narrow || !list || !panel) return;
+
+    let startX = 0;
+    let startY = 0;
+    let wasAtTop = false;
+    let decided = false;
+    let drag: SheetDrag | null = null;
+
+    const release = (y: number, time: number, canceled: boolean) => {
+      if (drag) endSheetDrag(panel, drag, y, time, canceled, () => onCloseRef.current());
+      drag = null;
+    };
+    const onStart = (event: TouchEvent) => {
+      // 손가락이 하나 더 닿으면 (두 손가락) 끌기를 그만두고 제자리로 돌린다.
+      if (event.touches.length !== 1) {
+        release(drag?.lastY ?? 0, event.timeStamp, true);
+        decided = true;
+        return;
+      }
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      wasAtTop = list.scrollTop <= 0;
+      decided = false;
+    };
+    const onMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (!decided) {
+        const dx = touch.clientX - startX;
+        const dy = touch.clientY - startY;
+        if (dx === 0 && dy === 0) return;
+        decided = true;
+        if (wasAtTop && dy > 0 && dy >= Math.abs(dx)) drag = startSheetDrag(startY, event.timeStamp);
+      }
+      if (!drag) return;
+      if (event.cancelable) event.preventDefault();
+      dragSheetTo(panel, drag, touch.clientY, event.timeStamp);
+    };
+    const onEnd = (event: TouchEvent) => {
+      if (event.touches.length > 0) return; // 아직 닿아 있는 손가락이 있다.
+      release(event.changedTouches[0]?.clientY ?? drag?.lastY ?? 0, event.timeStamp, event.type === 'touchcancel');
+    };
+
+    list.addEventListener('touchstart', onStart, { passive: true });
+    list.addEventListener('touchmove', onMove, { passive: false });
+    list.addEventListener('touchend', onEnd);
+    list.addEventListener('touchcancel', onEnd);
+    return () => {
+      list.removeEventListener('touchstart', onStart);
+      list.removeEventListener('touchmove', onMove);
+      list.removeEventListener('touchend', onEnd);
+      list.removeEventListener('touchcancel', onEnd);
+      // 끄는 도중에 화면이 넓어졌으면 (폰을 돌림) 시트를 제자리에 둔다.
+      if (drag) panel.style.transform = '';
+    };
+  }, [narrow]);
 
   /** 손잡이 셋이 함께 쓰는 속성. 넓은 화면에서만 보이고(sm:block), 화면 읽기 프로그램에는 알리지 않는다. */
   const resizeHandle = (edge: ResizeEdge) => ({
@@ -332,6 +572,143 @@ function ChatPanel({
     onPointerCancel: endResize,
   });
 
+  // 대화 목록에 그릴 것: 인사말(대화의 첫마디)과, 주고받은 말풍선들.
+  //   넓은 화면: 시간 순서대로 위에서 아래로. 인사말이 맨 위, 최신 말풍선이 맨 아래(입력창 바로 위)다.
+  //   좁은 화면: 통째로 거꾸로, 아래에서 위로. 인사말이 늘 맨 아래이고 그 위에 첫 질문, 그 위에 그 답, … 최신 말풍선이 맨 위(입력창 바로 아래)다.
+  //     대화가 쌓일수록 인사말과 지난 대화가 아래로 밀려 내려간다.
+  //     맨 끝의 여백(pb-20)은 구석에 선 캐릭터(키 71.5px)의 자리다. 끝까지 내리면 마지막 말풍선(인사말)이 캐릭터 위로 올라온다.
+  //     맨 위의 여백은 넓은 화면(16px)보다 좁다 (8px. 입력 상자와 구분선 사이, 말풍선 사이와 같은 값이다).
+  // 말풍선 사이는 어디서나 8px이다.
+  const intro = (
+    <Bubble key="intro" role="assistant">
+      {t.intro}
+    </Bubble>
+  );
+  const bubbles = chat.messages.map((message) => <MessageBubble key={message.id} message={message} t={t} onSiteLink={leaveForPage} />);
+  const list = (
+    <div
+      key="list"
+      ref={listRef}
+      role="log"
+      aria-live="polite"
+      aria-busy={chat.busy}
+      onScroll={(event) => {
+        const box = event.currentTarget;
+        stickToBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+      }}
+      // 스크롤바를 얇게: scrollbar-width는 Firefox와 요즘 Chrome이, ::-webkit-scrollbar는 Safari가 따른다.
+      className={`flex-1 overflow-y-auto overscroll-contain space-y-2 bg-background-secondary px-3 ${narrow ? 'pb-20 pt-2' : 'py-4'}
+        [scrollbar-color:#d1d5db_transparent] [scrollbar-width:thin]
+        [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 [&::-webkit-scrollbar]:w-1.5`}
+    >
+      {narrow ? [...bubbles.reverse(), intro] : [intro, ...bubbles]}
+    </div>
+  );
+
+  // 예시 질문. 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐진다. 대화 중에도 쓸 수 있다.
+  // 입력 상자에서 대화 목록 반대쪽으로 펼쳐진다 (넓은 화면은 입력 상자 위, 좁은 화면은 아래). 입력 영역 안에 있어서
+  // 대화 목록과는 구분선으로 나뉘고, 스크롤되는 말풍선과 붙어 보이지 않는다. 줄마다 가운데로 모은다 (justify-center).
+  const examples = showExamples && (
+    <div
+      id="chat-examples"
+      role="group"
+      aria-label={t.suggestionsLabel}
+      className={`flex flex-wrap justify-center gap-1.5 ${narrow ? 'pb-0.5 pt-2' : 'pb-2 pt-0.5'}`}
+    >
+      {t.suggestions.map((question) => (
+        <button
+          key={question}
+          type="button"
+          // 답변을 받는 중에는 새 질문을 보낼 수 없다.
+          disabled={chat.busy}
+          onClick={() => ask(question)}
+          className="rounded-full border border-brand-primary/40 bg-white px-3 py-0.5 text-left text-[13px] font-medium leading-snug text-brand-primary shadow-sm transition sm:text-[13.5px]
+            hover:border-brand-primary hover:bg-brand-primary hover:text-white disabled:pointer-events-none disabled:opacity-50"
+        >
+          {question}
+        </button>
+      ))}
+    </div>
+  );
+
+  const form = (
+    <form
+      key="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      // 대화 목록과 맞닿는 쪽에 구분선을 둔다: 넓은 화면은 위, 좁은 화면은 아래.
+      className={`border-border-primary bg-white p-2 ${narrow ? 'border-b' : 'border-t'}`}
+    >
+      {!narrow && examples}
+      <div className="flex items-end gap-2 rounded-xl border border-border-secondary p-1 transition focus-within:border-brand-primary">
+        {/* 예시 질문을 펼치고 접는 전구 버튼 (글자는 없고, 이름은 aria-label과 title에 있다). 보내기 버튼과 같은 크기이고, 입력칸이 여러 줄로 늘어나도 아래쪽에 붙어 있다.
+            평소에는 회색 테두리에 회색 전구이고 바탕은 없다. 마우스를 올리거나 펼쳐져 있는 동안은 테두리와 전구가 초록색이 된다. */}
+        <button
+          type="button"
+          onClick={() => setShowExamples((shown) => !shown)}
+          aria-expanded={showExamples}
+          aria-controls="chat-examples"
+          aria-label={t.suggestionsLabel}
+          title={t.suggestionsLabel}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition hover:border-brand-primary hover:text-brand-primary ${
+            showExamples ? 'border-brand-primary bg-brand-primary/5 text-brand-primary' : 'border-border-secondary text-text-secondary'
+          }`}
+        >
+          <IoBulbOutline size={18} aria-hidden="true" />
+        </button>
+        {/* 글자 크기 16px: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. */}
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter = 보내기, Shift+Enter = 줄바꿈.
+            // 한글 조합 중의 Enter는 글자를 확정하는 키이므로 보내지 않는다 (229는 Safari가 이때 주는 값).
+            if (event.key !== 'Enter' || event.shiftKey) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            submit();
+          }}
+          maxLength={CHAT_LIMITS.maxUserChars}
+          placeholder={t.placeholder}
+          aria-label={t.placeholder}
+          // min-w-0: 입력칸은 기본 폭(20글자)보다 좁아지지 않으려 해서, 좁은 화면에서 보내기 버튼을 대화창 밖으로 밀어낸다 (Firefox에서 확인).
+          className="min-w-0 flex-1 resize-none bg-transparent py-0.5 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
+          style={{ maxHeight: INPUT_MAX_HEIGHT }}
+        />
+        {/* key를 달리해 두 버튼을 서로 다른 요소로 그린다. 같은 요소를 고쳐 쓰면 배경색이 바뀌는 과정이 잠깐 보인다. */}
+        {chat.busy ? (
+          <button
+            key="stop"
+            type="button"
+            onClick={stop}
+            aria-label={t.stop}
+            title={t.stop}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-text-primary text-white transition hover:bg-black"
+          >
+            <IoStop size={13} />
+          </button>
+        ) : (
+          <button
+            key="send"
+            type="submit"
+            disabled={!draft.trim()}
+            aria-label={t.send}
+            title={t.send}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-white transition
+              hover:bg-interactive-hover disabled:bg-interactive-disabled"
+          >
+            <IoArrowUp size={16} />
+          </button>
+        )}
+      </div>
+      {narrow && examples}
+    </form>
+  );
+
   return (
     // tabIndex={-1}: 대화 내용처럼 포커스를 받지 않는 곳을 눌러도 포커스가 창 안에 남아 Esc로 닫을 수 있다 (Esc는 ChatWidget이 받는다).
     <section
@@ -339,12 +716,18 @@ function ChatPanel({
       role="dialog"
       aria-label={t.title}
       tabIndex={-1}
-      // 아래 여백 = 캐릭터가 화면 아래에서 떠 있는 높이(좁은 화면 0, 넓은 화면 8px) + 캐릭터 키(71.5px, 97.5px) + 틈.
-      // 높이는 화면에서 그만큼과 위쪽 틈을 뺀 값까지.
-      className="fixed bottom-[4.875rem] left-3 right-3 z-[130] flex h-[min(37.125rem,calc(100dvh_-_6.625rem))] flex-col overflow-hidden
-        rounded-2xl border border-border-primary bg-white shadow-2xl outline-none animate-fade-up [animation-duration:200ms] motion-reduce:animate-none
+      // 좁은 화면: 아래에서 올라오는 시트. 좌우와 아래가 화면에 붙고, 위쪽 모서리만 둥글다 (24px. 떠 있는 창의 16px보다 둥글다).
+      //   높이는 화면의 85%라 위로 어두운 바탕이 보인다.
+      //   올라오는 움직임은 위의 useLayoutEffect가 준다.
+      // 넓은 화면: 구석에 떠 있는 창. 아래 여백 = 캐릭터가 화면 아래에서 떠 있는 높이(8px) + 캐릭터 키(97.5px) + 틈.
+      //   높이는 화면에서 그만큼과 위쪽 틈을 뺀 값까지.
+      // 테두리 선은 없다. 옅은 회색 선을 두르면 초록 머리말 둘레에서 흰 줄처럼 보인다. 경계는 그림자(shadow-2xl)가 만든다.
+      //   넓은 화면에서는 흰 페이지 위에서 위쪽과 옆의 경계가 흐려지지 않게 아주 옅은 어두운 선을 바깥에 두른다 (sm:ring-1, 검정 5%).
+      //   좁은 화면에서는 뒤가 어두운 바탕이라 필요 없다.
+      className="fixed inset-x-0 bottom-0 z-[130] flex h-[85dvh] flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl outline-none
         sm:bottom-[7.125rem] sm:left-auto sm:right-[var(--chat-right,1.5rem)] sm:h-[min(var(--chat-h,37.125rem),calc(100dvh_-_9.125rem))]
-        sm:w-[var(--chat-w,23.5rem)] sm:max-w-[calc(100vw_-_var(--chat-right,1.5rem)_-_0.75rem)]"
+        sm:w-[var(--chat-w,24.75rem)] sm:max-w-[calc(100vw_-_var(--chat-right,1.5rem)_-_0.75rem)] sm:rounded-2xl sm:ring-1 sm:ring-black/5
+        sm:animate-fade-up sm:[animation-duration:200ms] motion-reduce:animate-none"
     >
       {/* 크기 조절 손잡이: 왼쪽 가장자리(폭), 위쪽 가장자리(높이), 왼쪽 위 모서리(둘 다). 마우스를 올리면 옅게 표시된다.
           위쪽 손잡이의 두께(4px)는 머리말의 위 여백과 같아서 머리말의 버튼을 가리지 않는다. */}
@@ -352,9 +735,19 @@ function ChatPanel({
       <div {...resizeHandle('top')} className="absolute inset-x-0 top-0 z-10 hidden h-1 cursor-ns-resize touch-none transition-colors hover:bg-white/40 sm:block" />
       {/* 모서리는 둥글게 깎여 있어(16px) 바깥쪽 귀퉁이는 눌리지 않는다. 그 안쪽까지 덮도록 20px로 둔다. */}
       <div {...resizeHandle('corner')} className="absolute left-0 top-0 z-20 hidden h-5 w-5 cursor-nwse-resize touch-none sm:block" />
-      <header className="flex items-center justify-between gap-2 bg-brand-primary py-1 pl-4 pr-2 text-white">
+      {/* 좁은 화면에서는 머리말을 잡고 아래로 끌어 닫을 수 있다 (위의 startHeaderDrag). max-sm:touch-none: 여기서 시작한 터치로는
+          브라우저가 스크롤이나 "당겨서 새로고침"을 하지 않고 끌기를 넘겨준다. */}
+      <header
+        onPointerDown={startHeaderDrag}
+        onPointerMove={moveHeaderDrag}
+        onPointerUp={endHeaderDrag}
+        onPointerCancel={endHeaderDrag}
+        className="relative flex items-center justify-between gap-2 bg-brand-primary py-1 pl-4 pr-2 text-white max-sm:touch-none"
+      >
+        {/* 끌 수 있다는 표시 (좁은 화면에만). 머리말 위쪽 가운데의 빈 곳에 놓여서 머리말의 높이를 바꾸지 않는다. */}
+        <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-[5px] h-1 w-9 -translate-x-1/2 rounded-full bg-white/50 sm:hidden" />
         {/* 아주 좁은 화면(320px)에서 사용량 표시까지 한 줄에 들어가지 않으면, 줄을 바꾸지 않고 제목 끝을 줄인다. */}
-        <h2 className="min-w-0 truncate text-[15.5px] font-semibold">{t.title}</h2>
+        <h2 className="min-w-0 truncate text-[15px] font-semibold sm:text-[15.5px]">{t.title}</h2>
         <div className="flex shrink-0 items-center">
           {/* 오늘 사용량. 서버가 응답에 실어 보내므로, 첫 질문의 응답을 받은 뒤부터 보인다 (useChat의 usage). */}
           {usage && (
@@ -391,116 +784,8 @@ function ChatPanel({
         </div>
       </header>
 
-      <div
-        ref={listRef}
-        role="log"
-        aria-live="polite"
-        aria-busy={chat.busy}
-        onScroll={(event) => {
-          const list = event.currentTarget;
-          stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
-        }}
-        // 스크롤바를 얇게: scrollbar-width는 Firefox와 요즘 Chrome이, ::-webkit-scrollbar는 Safari가 따른다.
-        className="flex-1 space-y-2 overflow-y-auto overscroll-contain bg-background-secondary px-3 py-4
-          [scrollbar-color:#d1d5db_transparent] [scrollbar-width:thin]
-          [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 [&::-webkit-scrollbar]:w-1.5"
-      >
-        <Bubble role="assistant">{t.intro}</Bubble>
-        {chat.messages.map((message) => (
-          <MessageBubble key={message.id} message={message} t={t} onSiteLink={leaveForPage} />
-        ))}
-      </div>
-
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-        className="border-t border-border-primary bg-white p-2"
-      >
-        {/* 예시 질문. 입력 상자 맨 앞의 전구 버튼을 누르면 입력 상자 위로 펼쳐진다. 대화 중에도 쓸 수 있다.
-            입력 영역 안에 둔다: 대화 목록과는 위의 구분선으로 나뉘어, 스크롤되는 말풍선과 붙어 보이지 않는다. */}
-        {showExamples && (
-          <div id="chat-examples" role="group" aria-label={t.suggestionsLabel} className="flex flex-wrap gap-1.5 pb-2 pt-0.5">
-            {t.suggestions.map((question) => (
-              <button
-                key={question}
-                type="button"
-                // 답변을 받는 중에는 새 질문을 보낼 수 없다.
-                disabled={chat.busy}
-                onClick={() => ask(question)}
-                className="rounded-full border border-brand-primary/40 bg-white px-3 py-0.5 text-left text-[13.5px] font-medium leading-snug text-brand-primary shadow-sm transition
-                  hover:border-brand-primary hover:bg-brand-primary hover:text-white disabled:pointer-events-none disabled:opacity-50"
-              >
-                {question}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="flex items-end gap-2 rounded-xl border border-border-secondary p-1 transition focus-within:border-brand-primary">
-          {/* 예시 질문을 펼치고 접는 전구 버튼 (글자는 없고, 이름은 aria-label과 title에 있다). 보내기 버튼과 같은 크기이고, 입력칸이 여러 줄로 늘어나도 아래쪽에 붙어 있다.
-              평소에는 회색 테두리에 회색 전구이고 바탕은 없다. 마우스를 올리거나 펼쳐져 있는 동안은 테두리와 전구가 초록색이 된다. */}
-          <button
-            type="button"
-            onClick={() => setShowExamples((shown) => !shown)}
-            aria-expanded={showExamples}
-            aria-controls="chat-examples"
-            aria-label={t.suggestionsLabel}
-            title={t.suggestionsLabel}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition hover:border-brand-primary hover:text-brand-primary ${
-              showExamples ? 'border-brand-primary bg-brand-primary/5 text-brand-primary' : 'border-border-secondary text-text-secondary'
-            }`}
-          >
-            <IoBulbOutline size={18} aria-hidden="true" />
-          </button>
-          {/* 글자 크기 16px: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. */}
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              // Enter = 보내기, Shift+Enter = 줄바꿈.
-              // 한글 조합 중의 Enter는 글자를 확정하는 키이므로 보내지 않는다 (229는 Safari가 이때 주는 값).
-              if (event.key !== 'Enter' || event.shiftKey) return;
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault();
-              submit();
-            }}
-            maxLength={CHAT_LIMITS.maxUserChars}
-            placeholder={t.placeholder}
-            aria-label={t.placeholder}
-            // min-w-0: 입력칸은 기본 폭(20글자)보다 좁아지지 않으려 해서, 좁은 화면에서 보내기 버튼을 대화창 밖으로 밀어낸다 (Firefox에서 확인).
-            className="min-w-0 flex-1 resize-none bg-transparent py-0.5 text-base leading-snug text-text-primary placeholder:text-text-muted focus:outline-none"
-            style={{ maxHeight: INPUT_MAX_HEIGHT }}
-          />
-          {/* key를 달리해 두 버튼을 서로 다른 요소로 그린다. 같은 요소를 고쳐 쓰면 배경색이 바뀌는 과정이 잠깐 보인다. */}
-          {chat.busy ? (
-            <button
-              key="stop"
-              type="button"
-              onClick={stop}
-              aria-label={t.stop}
-              title={t.stop}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-text-primary text-white transition hover:bg-black"
-            >
-              <IoStop size={13} />
-            </button>
-          ) : (
-            <button
-              key="send"
-              type="submit"
-              disabled={!draft.trim()}
-              aria-label={t.send}
-              title={t.send}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-white transition
-                hover:bg-interactive-hover disabled:bg-interactive-disabled"
-            >
-              <IoArrowUp size={16} />
-            </button>
-          )}
-        </div>
-      </form>
+      {/* 좁은 화면에서는 입력창이 대화 목록 위에 온다 (까닭은 ChatWidget의 머리말). key가 있어서 순서가 바뀌어도 새로 그리지 않는다. */}
+      {narrow ? [form, list] : [list, form]}
     </section>
   );
 }
@@ -514,7 +799,7 @@ function MessageBubble({ message, t, onSiteLink }: { message: UiMessage; t: Stri
     <Bubble role={message.role}>
       {waiting ? <TypingDots /> : content}
       {message.state === 'failed' && (
-        <span className={`block text-[13.5px] text-red-600 ${message.content ? 'mt-2' : ''}`}>
+        <span className={`block text-[13px] text-red-600 sm:text-[13.5px] ${message.content ? 'mt-2' : ''}`}>
           {t.failures[message.failure ?? 'network']}
         </span>
       )}
@@ -522,14 +807,18 @@ function MessageBubble({ message, t, onSiteLink }: { message: UiMessage; t: Stri
   );
 }
 
-/** 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다). */
+/**
+ * 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다).
+ * 좁은 화면(폰)에서는 대화창 안의 글자가 0.5px씩 작다 (말풍선 14px, 제목 15px, 예시 질문과 오류 문구 13px).
+ * 입력칸만은 16px 그대로다: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다.
+ */
 function Bubble({ role, children }: { role: UiMessage['role']; children: React.ReactNode }) {
   const isUser = role === 'user';
 
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-1.5 text-[14.5px] leading-snug ${
+        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-1.5 text-[14px] leading-snug sm:text-[14.5px] ${
           isUser
             ? 'rounded-br-md bg-brand-primary text-white'
             : 'rounded-bl-md border border-border-primary bg-white text-text-primary'
