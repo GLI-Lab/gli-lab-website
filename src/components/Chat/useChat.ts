@@ -7,8 +7,8 @@ import { buildRequestMessages, ChatApiError, newConversationId, sendFeedback, st
 
 /**
  * 대화 상태. 메시지 목록을 들고, 질문을 보내고, 도착하는 답변을 목록에 이어 붙인다.
- * 화면에 보이는 대화는 이 훅(브라우저 메모리)에만 있다. 페이지를 새로고침하면 사라지고, 사이트 안에서 페이지를 옮길 때는
- * 유지된다 (위젯이 layout에 있어서 다시 그려지지 않는다).
+ * 화면에 보이는 대화는 브라우저에만 있다. 사이트 안에서 페이지를 옮길 때는 이 훅의 상태가 그대로 유지되고
+ * (위젯이 layout에 있어서 다시 그려지지 않는다), 새로고침에 대비해 탭의 저장소(sessionStorage)에도 적어 둔다 (아래의 "대화 보관").
  * 서버는 질문과 답변을 기록으로 남기지만(`src/lib/chat/log.ts`), 그 기록을 위젯으로 되돌려 주지는 않는다.
  */
 
@@ -34,6 +34,98 @@ export interface UiMessage {
   followUps?: string[];
 }
 
+/**
+ * 대화 보관. 새로고침해도 대화가 남도록 탭의 저장소(sessionStorage)에 적어 두고, 페이지가 다시 열리면 되살린다.
+ *   - 서버를 부르지 않는다. 적는 것도 되살리는 것도 브라우저 안에서 끝난다.
+ *   - 탭마다 따로다. 탭을 닫으면 지워지고, 다른 탭이나 다른 기기에서는 보이지 않는다. 그래서 여럿이 쓰는 컴퓨터에서도
+ *     다음 사람이 새로 연 탭에는 앞사람의 대화가 나오지 않는다. (며칠 뒤에 와도 남게 하려면 localStorage로 바꾸고
+ *     보관 기한을 둬야 한다. 그때는 같은 브라우저를 쓰는 다음 사람에게 대화가 보인다.)
+ *   - 적는 때: 주고받기가 하나 끝날 때마다, 그리고 페이지를 떠날 때. 답변이 오는 중에는 글자가 올 때마다 적지 않는다.
+ *   - 저장소를 쓸 수 없으면 (꺼 둠, 가득 참) 조용히 넘어간다. 그때는 전처럼 새로고침하면 대화가 사라진다.
+ */
+
+/** 저장소에서 쓰는 이름. 저장 형식을 바꾸면 끝의 숫자를 올린다 (예전 형식은 읽지 않는다) */
+const STORAGE_KEY = 'gli-chat:conversation:v1';
+
+/** 적어 두는 메시지 수의 상한. 넘으면 오래된 것부터 뺀다 (저장소의 용량은 수 MB다) */
+const MAX_SAVED_MESSAGES = 100;
+
+interface SavedChat {
+  messages: UiMessage[];
+  /** 대화를 가리키는 값 (useChat의 conversationRef). 새로고침한 뒤의 질문도 서버 기록에서 같은 대화로 묶인다 */
+  conversation: string;
+  usage: ChatUsage | null;
+  /** 적은 시각 (ms) */
+  savedAt: number;
+}
+
+function saveChat(chat: SavedChat): void {
+  try {
+    // 남길 것이 없으면 (챗봇을 쓰지 않은 방문자, 대화를 지운 뒤) 아무것도 적어 두지 않는다.
+    if (chat.messages.length === 0 && !chat.usage) {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+    const messages = chat.messages.slice(-MAX_SAVED_MESSAGES);
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...chat, messages }));
+  } catch {
+    // 저장소를 쓸 수 없다. 대화는 화면에 그대로 있고, 새로고침에만 남지 않는다.
+  }
+}
+
+/** 적어 둔 대화를 읽는다. 없거나 형식이 맞지 않으면 null */
+function loadChat(now: number): SavedChat | null {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<SavedChat> | null;
+    if (!saved || !Array.isArray(saved.messages)) return null;
+
+    const messages = saved.messages
+      .map(readSavedMessage)
+      .filter((message): message is UiMessage => message !== null)
+      // id는 다시 매긴다. 목록에서 겹치지 않기만 하면 된다.
+      .map((message, index) => ({ ...message, id: index + 1 }));
+
+    // 사용량은 UTC 날짜가 바뀌면 서버에서 새로 센다. 어제 적어 둔 값은 버린다 (다음 응답에서 새 값을 받는다).
+    const sameDay = typeof saved.savedAt === 'number' && utcDay(saved.savedAt) === utcDay(now);
+    const usage = sameDay && isUsage(saved.usage) ? saved.usage : null;
+    return { messages, conversation: typeof saved.conversation === 'string' ? saved.conversation : '', usage, savedAt: now };
+  } catch {
+    return null;
+  }
+}
+
+const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+function isUsage(value: unknown): value is ChatUsage {
+  const usage = value as Partial<ChatUsage> | null;
+  return !!usage && Number.isInteger(usage.limit) && Number.isInteger(usage.remaining);
+}
+
+/**
+ * 적어 둔 메시지 하나를 읽는다. 형식이 맞지 않는 것은 버린다 (null): 저장소의 값이 깨져 있어도 화면이 죽지 않게 한다.
+ * 답변이 오는 중에 페이지를 떠났으면 그 답변은 "방문자가 멈춘 답변"과 같이 다룬다: 받은 데까지 남기고 (평가와 후속 질문은
+ * 붙이지 않는다), 한 글자도 못 받았으면 버린다.
+ */
+function readSavedMessage(value: unknown): UiMessage | null {
+  const saved = value as Partial<UiMessage> | null;
+  if (!saved || typeof saved !== 'object') return null;
+  const { role, content, state, failure, answerToken, rating, followUps } = saved;
+  if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') return null;
+  if (state !== 'done' && state !== 'failed' && state !== 'streaming') return null;
+
+  if (state === 'streaming') return content.trim() ? { id: 0, role, content, state: 'done' } : null;
+  return {
+    id: 0,
+    role,
+    content,
+    state,
+    ...(typeof failure === 'string' ? { failure } : {}),
+    ...(typeof answerToken === 'string' ? { answerToken } : {}),
+    ...(rating === 'up' || rating === 'down' ? { rating } : {}),
+    ...(Array.isArray(followUps) && followUps.every((question) => typeof question === 'string') ? { followUps } : {}),
+  };
+}
+
 export function useChat(endpoint: string) {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -49,6 +141,51 @@ export function useChat(endpoint: string) {
 
   // 위젯이 화면에서 사라지면 진행 중인 요청을 끊는다.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // ---- 대화 보관 (파일 위쪽의 설명 참고)
+  /** 적어 둔 대화를 되살렸는지. 되살리기 전에는 저장소에 적지 않는다 (빈 대화로 덮어쓰지 않게) */
+  const [restored, setRestored] = useState(false);
+  /** 지금의 상태. 페이지를 떠날 때 적는 함수가 여기서 읽는다 */
+  const latest = useRef({ messages, usage, restored });
+  useEffect(() => {
+    latest.current = { messages, usage, restored };
+  });
+
+  // 페이지가 열리면 적어 둔 대화를 되살린다. 서버에서 그린 화면과 어긋나지 않게, 처음 그린 뒤에 한다.
+  useEffect(() => {
+    const saved = loadChat(Date.now());
+    if (saved) {
+      setMessages(saved.messages);
+      setUsage(saved.usage);
+      nextId.current = saved.messages.length + 1;
+      conversationRef.current = saved.conversation;
+    }
+    setRestored(true);
+  }, []);
+
+  // 주고받기가 끝날 때마다 적는다 (평가를 누르거나 대화를 지웠을 때도). 답변이 오는 중에는 적지 않는다.
+  useEffect(() => {
+    if (!restored || busy) return;
+    saveChat({ messages, usage, conversation: conversationRef.current, savedAt: Date.now() });
+  }, [messages, usage, busy, restored]);
+
+  // 페이지를 떠날 때도 적는다. 답변이 오는 중에 새로고침해도 보낸 질문과 받은 데까지의 답변이 남는다.
+  // pagehide는 새로고침·이동·탭 닫기에서, visibilitychange는 폰에서 앱을 바꿔 탭이 뒤로 갈 때 온다 (그 뒤 탭이 소리 없이 닫힐 수 있다).
+  useEffect(() => {
+    const persist = () => {
+      const { messages, usage, restored } = latest.current;
+      if (restored) saveChat({ messages, usage, conversation: conversationRef.current, savedAt: Date.now() });
+    };
+    const persistWhenHidden = () => {
+      if (document.visibilityState === 'hidden') persist();
+    };
+    window.addEventListener('pagehide', persist);
+    document.addEventListener('visibilitychange', persistWhenHidden);
+    return () => {
+      window.removeEventListener('pagehide', persist);
+      document.removeEventListener('visibilitychange', persistWhenHidden);
+    };
+  }, []);
 
   const patch = (id: number, change: (message: UiMessage) => UiMessage) =>
     setMessages((list) => list.map((message) => (message.id === id ? change(message) : message)));
@@ -70,6 +207,15 @@ export function useChat(endpoint: string) {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // 답변이 오는 중에 페이지를 떠나면 (새로고침, 다른 주소로 이동) 브라우저가 요청을 끊는다. 그것을 연결 실패로 적어 두면
+    // 새로고침한 뒤 되살린 대화에 "서버에 연결하지 못했습니다"가 남으므로, 떠나는 중이었는지를 기억해 둔다.
+    // beforeunload는 요청이 끊기기 전에 온다. 답변이 오는 동안에만 듣는다 (늘 듣고 있으면 뒤로 가기 캐시를 못 쓰는 브라우저가 있다).
+    let leaving = false;
+    const noteLeaving = () => {
+      leaving = true;
+    };
+    window.addEventListener('beforeunload', noteLeaving);
+
     let received = '';
     try {
       const request = buildRequestMessages(history.map(({ role, content, followUps }) => ({ role, content, followUps })));
@@ -88,8 +234,8 @@ export function useChat(endpoint: string) {
       if (!received.trim()) throw new ChatApiError('empty');
       patch(answerId, (message) => ({ ...message, state: 'done' }));
     } catch (error) {
-      if (controller.signal.aborted) {
-        // 사용자가 멈춤: 받은 데까지 남긴다. 아무것도 못 받았으면 빈 말풍선을 지운다.
+      if (controller.signal.aborted || leaving) {
+        // 사용자가 멈췄거나 페이지를 떠나는 중: 받은 데까지 남긴다. 아무것도 못 받았으면 빈 말풍선을 지운다.
         // 끝까지 받지 못한 답변은 평가하지 않으므로 표를 버린다. 후속 질문도 붙이지 않는다.
         if (received.trim()) {
           patch(answerId, (message) => ({ ...message, state: 'done', answerToken: undefined, followUps: undefined }));
@@ -100,6 +246,7 @@ export function useChat(endpoint: string) {
         patch(answerId, (message) => ({ ...message, state: 'failed', failure }));
       }
     } finally {
+      window.removeEventListener('beforeunload', noteLeaving);
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);
     }

@@ -62,7 +62,8 @@ export function buildRequestMessages(history: ChatMessage[]): ChatMessage[] {
 
 /**
  * 대화 하나를 가리키는 임의의 값 (영문·숫자 16자). 서버의 기록에서 같은 대화의 질문들을 묶는 데만 쓴다.
- * 브라우저에 저장하지 않으므로, 새로고침하거나 대화를 지우면 다음 대화는 다른 값을 받는다.
+ * 대화와 함께 탭의 저장소에 적어 두므로 (useChat의 "대화 보관") 새로고침해도 같은 값을 쓴다.
+ * 대화를 지우거나 탭을 닫으면 다음 대화는 다른 값을 받는다.
  */
 export function newConversationId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
