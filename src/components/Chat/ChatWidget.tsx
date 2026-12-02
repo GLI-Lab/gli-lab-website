@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 
@@ -34,6 +35,8 @@ import { useChat, type UiMessage } from './useChat';
  * 좁은 화면(폰, 폭 640px 미만)에서는 대화창이 아래에서 올라오는 시트다 (동영상 앱의 댓글 창처럼). 좌우와 아래가 화면에 붙고
  * 높이는 화면의 85%다. 뒤는 어둡게 덮이고(누르면 닫힌다) 뒤의 페이지 스크롤이 잠긴다. 머리말이나 (맨 위에 있는) 대화 목록을 잡고
  * 아래로 끌어 내려도 닫힌다.
+ * 닫힐 때는 어떻게 닫든 (닫기 버튼, 어두운 바탕, 캐릭터, Esc, 끌어 내리기, 답변 속 링크) 같은 움직임으로 닫힌다 (아래의 close):
+ *   좁은 화면에서는 시트가 화면 아래로 내려가고 어두운 바탕이 옅어진다. 넓은 화면에서는 열릴 때와 반대로 살짝 가라앉으며 옅어진다.
  * 시트 안의 순서가 넓은 화면과 반대다: 입력창이 머리말 바로 아래에 있고, 대화는 그 밑으로 최신 말풍선부터 거꾸로 놓인다
  * (맨 위가 최신 답, 그 아래가 그 질문, …, 맨 아래가 인사말).
  *   까닭은 화면 키보드다. 브라우저는 누른 입력칸이 키보드에 가려질 때 화면 전체를 위로 민다 (대화창이 통째로 떠오른다).
@@ -92,11 +95,64 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
     };
   }, [open, hidden, narrow]);
 
-  const toggle = () => setOpen((value) => !value);
-  const close = () => {
+  const panelRef = useRef<HTMLElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  /** 닫히는 움직임이 진행 중인지. 그동안 또 닫으라는 요청(버튼 연타 등)은 무시한다 */
+  const closingRef = useRef(false);
+
+  // 좁은 화면에서 열릴 때: 시트가 올라오는 동안 (ChatPanel의 useLayoutEffect) 어두운 바탕이 서서히 짙어진다.
+  // 넓은 화면에서는 바탕이 그려지지 않는다 (sm:hidden).
+  useLayoutEffect(() => {
+    if (!open || prefersReducedMotion()) return;
+    backdropRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SHEET_ENTER_MS, easing: 'ease-out' });
+  }, [open]);
+
+  const finishClose = () => {
+    closingRef.current = false;
     setOpen(false);
-    launcherRef.current?.focus();
   };
+
+  /**
+   * 대화창을 닫는다. 닫히는 움직임을 보여 준 뒤에 화면에서 뺀다 ("동작 줄이기"를 켠 사용자에게는 바로 뺀다).
+   *   좁은 화면: 시트가 화면 아래로 내려가고 어두운 바탕이 옅어진다.
+   *   넓은 화면: 열릴 때(fadeUp)와 반대로, 살짝 가라앉으며 옅어진다.
+   * 움직이는 동안에는 아직 열려 있는 것으로 친다 (open이 그대로다): 캐릭터와 스크롤 잠금은 움직임이 끝난 뒤에 바뀐다.
+   * @param sheetOffset 좁은 화면에서 시트가 이미 끌려 내려와 있는 거리(px). 끌어 닫을 때 손을 놓은 자리에서 이어 내려간다
+   */
+  const close = (sheetOffset = 0) => {
+    if (!open || closingRef.current) return;
+    launcherRef.current?.focus();
+    const panel = panelRef.current;
+    if (!panel || prefersReducedMotion()) {
+      finishClose();
+      return;
+    }
+    closingRef.current = true;
+
+    // 끝난 모습을 요소에 적어 둔다. 움직임이 끝나고 화면에서 빠지기까지의 한순간에 원래 모습이 다시 보이지 않게 한다.
+    let exit: Animation;
+    if (narrow) {
+      panel.style.transform = 'translateY(100%)';
+      exit = panel.animate([{ transform: `translateY(${sheetOffset}px)` }, { transform: 'translateY(100%)' }], { duration: SHEET_EXIT_MS, easing: 'ease-in' });
+      const backdrop = backdropRef.current;
+      if (backdrop) {
+        backdrop.style.opacity = '0';
+        backdrop.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SHEET_EXIT_MS, easing: 'ease-in' });
+      }
+    } else {
+      panel.style.opacity = '0';
+      exit = panel.animate(
+        [
+          { opacity: 1, transform: 'translateY(0)' },
+          { opacity: 0, transform: 'translateY(10px)' },
+        ],
+        { duration: PANEL_EXIT_MS, easing: 'ease-in' },
+      );
+    }
+    exit.onfinish = finishClose;
+    exit.oncancel = finishClose;
+  };
+  const toggle = () => (open ? close() : setOpen(true));
 
   // 캐릭터가 보여 줄 대화 상태 (동작은 ChatMascot.tsx 참고)
   //   - failed는 요청이 실패했을 때만이다. "자료가 없다"는 답변은 정상 답변이므로 done이다.
@@ -131,8 +187,9 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
           넓은 화면에서는 그리지 않는다 (sm:hidden): 대화창이 구석에 떠 있고 옆의 페이지를 계속 쓸 수 있다. */}
       {open && (
         <div
+          ref={backdropRef}
           aria-hidden="true"
-          onClick={close}
+          onClick={() => close()}
           className="fixed inset-0 z-[130] sm:hidden"
           style={{ backgroundColor: 'rgba(0,0,0,0.75)' }}
         />
@@ -141,7 +198,7 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
           화면 키보드가 올라와 있는 동안 화면이 시트의 아래 끝보다 더 위로 밀리면 (브라우저에 따라 손으로 끌어 올릴 수 있다),
           시트 아래에 뒤의 페이지 대신 이것이 보인다. */}
       {open && <div aria-hidden="true" className="fixed inset-x-0 top-full z-[130] h-screen bg-white sm:hidden" />}
-      {open && <ChatPanel chat={chat} narrow={narrow} onClose={close} onResize={setPanelSize} />}
+      {open && <ChatPanel chat={chat} narrow={narrow} panelRef={panelRef} onClose={close} onResize={setPanelSize} />}
       {/* mascot이 ready가 되는 것은 브라우저에서 그림을 받은 뒤다. 그래서 여기서는 브라우저 언어를 읽어도 된다 (pickStrings). */}
       {mascot === 'ready' && (
         <ChatMascot
@@ -234,6 +291,19 @@ const SHEET_FLICK_PX_PER_MS = 0.5;
 const SHEET_FLICK_MIN_PX = 24;
 const SHEET_FLICK_WITHIN_MS = 100;
 
+/**
+ * 열리고 닫힐 때 움직이는 시간(ms).
+ *   SHEET_ENTER_MS  좁은 화면에서 시트가 올라오는 시간. 어두운 바탕도 그동안 짙어진다
+ *   SHEET_EXIT_MS   좁은 화면에서 시트가 내려가는 시간. 어두운 바탕도 그동안 옅어진다
+ *   PANEL_EXIT_MS   넓은 화면에서 창이 가라앉으며 사라지는 시간 (나타나는 시간은 대화창 className의 200ms)
+ */
+const SHEET_ENTER_MS = 260;
+const SHEET_EXIT_MS = 200;
+const PANEL_EXIT_MS = 150;
+
+/** 기기에서 "동작 줄이기"를 켰는지. 켰으면 움직임 없이 바로 나타나고 사라진다 */
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /** 시트를 끄는 중의 정보: 시작한 곳, 그리고 놓는 순간의 빠르기를 알기 위한 직전 위치·시각 (px, ms, px/ms) */
 interface SheetDrag {
   startY: number;
@@ -259,29 +329,23 @@ function dragSheetTo(panel: HTMLElement, drag: SheetDrag, y: number, time: numbe
 }
 
 /**
- * 놓았을 때: 충분히 내렸거나 아래로 튕겼으면 화면 밖까지 마저 내려간 뒤 close를 부르고, 아니면 제자리로 돌아온다.
+ * 놓았을 때: 충분히 내렸거나 아래로 튕겼으면 dismiss를 부르고 (닫히는 움직임은 ChatWidget의 close가 놓은 자리에서 이어 간다),
+ * 아니면 제자리로 돌아온다.
  * @param canceled 놓은 것이 아니라 브라우저가 터치를 가져갔다. 그때는 닫지 않는다
+ * @param dismiss 닫기. 시트가 내려와 있는 거리(px)를 넘겨받는다
  */
-function endSheetDrag(panel: HTMLElement, drag: SheetDrag, y: number, time: number, canceled: boolean, close: () => void) {
+function endSheetDrag(panel: HTMLElement, drag: SheetDrag, y: number, time: number, canceled: boolean, dismiss: (sheetOffset: number) => void) {
   const moved = Math.max(0, y - drag.startY);
   // 손가락을 멈췄다가 놓았으면 튕긴 것이 아니다.
   const speed = time - drag.lastTime > SHEET_FLICK_WITHIN_MS ? 0 : drag.speed;
-  const dismiss = !canceled && (moved > SHEET_DISMISS_PX || (moved > SHEET_FLICK_MIN_PX && speed > SHEET_FLICK_PX_PER_MS));
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const from = { transform: `translateY(${moved}px)` };
-
-  if (!dismiss) {
-    panel.style.transform = '';
-    if (moved > 0 && !reduceMotion) panel.animate([from, { transform: 'translateY(0)' }], { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  if (!canceled && (moved > SHEET_DISMISS_PX || (moved > SHEET_FLICK_MIN_PX && speed > SHEET_FLICK_PX_PER_MS))) {
+    dismiss(moved);
     return;
   }
-  if (reduceMotion) {
-    close();
-    return;
+  panel.style.transform = '';
+  if (moved > 0 && !prefersReducedMotion()) {
+    panel.animate([{ transform: `translateY(${moved}px)` }, { transform: 'translateY(0)' }], { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
   }
-  // 닫히면 시트가 사라지므로 적어 둔 위치를 지울 필요가 없다.
-  panel.style.transform = 'translateY(100%)';
-  panel.animate([from, { transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in' }).onfinish = close;
 }
 
 /** 입력칸이 늘어나는 최대 높이(px). 넘으면 입력칸 안에서 스크롤된다. */
@@ -294,13 +358,17 @@ const INPUT_MAX_HEIGHT = 120;
 function ChatPanel({
   chat,
   narrow,
+  panelRef,
   onClose,
   onResize,
 }: {
   chat: ReturnType<typeof useChat>;
   /** 좁은 화면(폰)인지. 그때는 입력창이 위에 오고 대화가 최신 것부터 놓인다 (ChatWidget의 머리말 참고) */
   narrow: boolean;
-  onClose: () => void;
+  /** 대화창 요소. 닫히는 움직임을 주는 ChatWidget이 함께 쓴다 */
+  panelRef: RefObject<HTMLElement | null>;
+  /** 닫는다. sheetOffset은 좁은 화면에서 시트가 이미 끌려 내려와 있는 거리(px)다 (끌어 닫을 때) */
+  onClose: (sheetOffset?: number) => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
   onResize: (size: PanelSize) => void;
 }) {
@@ -310,7 +378,6 @@ function ChatPanel({
   const [showExamples, setShowExamples] = useState(false);
   const { usage } = chat;
 
-  const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   /** 넓은 화면: 목록이 맨 아래(최신 대화)에 붙어 있는지. 사용자가 위로 올려 읽는 중이면 새 글자가 와도 끌어내리지 않는다. */
@@ -353,8 +420,8 @@ function ChatPanel({
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel || !window.matchMedia(NARROW_QUERY).matches) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    panel.animate([{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+    if (prefersReducedMotion()) return;
+    panel.animate([{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: SHEET_ENTER_MS, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
   }, []);
 
   // 입력칸 높이를 내용에 맞춘다.
@@ -515,7 +582,7 @@ function ChatPanel({
     let drag: SheetDrag | null = null;
 
     const release = (y: number, time: number, canceled: boolean) => {
-      if (drag) endSheetDrag(panel, drag, y, time, canceled, () => onCloseRef.current());
+      if (drag) endSheetDrag(panel, drag, y, time, canceled, (sheetOffset) => onCloseRef.current(sheetOffset));
       drag = null;
     };
     const onStart = (event: TouchEvent) => {
@@ -774,7 +841,7 @@ function ChatPanel({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onClose()}
             aria-label={t.close}
             title={t.close}
             className="rounded-md p-1.5 transition hover:bg-white/15"
