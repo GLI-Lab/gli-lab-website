@@ -51,7 +51,10 @@ import { useChat, type UiMessage } from './useChat';
  *
  * 넓은 화면에서는 대화창의 왼쪽·위쪽 가장자리(또는 왼쪽 위 모서리)를 끌어 크기를 바꿀 수 있다. 기본 크기의 3/4부터, 폭은 1.5배
  * 높이는 두 배까지, 그리고 화면에 들어가는 만큼까지다. 대화창이 오른쪽 아래에 붙어 있어서 왼쪽과 위쪽 가장자리만 움직인다. 바꾼 크기는 창을 닫았다 열어도 남고,
- * 새로고침하면 기본 크기로 돌아간다.
+ * 새로고침해도 남는다.
+ *
+ * 새로고침하면 대화창이 그전의 모습대로 다시 뜬다: 열려 있었으면 열린 채로, 바꿔 둔 크기 그대로 (아래의 "창 상태 보관").
+ * 대화 내용은 useChat이 되살린다. 입력칸에 쓰다 만 글은 되살리지 않는다.
  * 머리말의 "크게 보기" 버튼은 한 번에 가장 큰 크기로 키우고, 다시 누르면 누르기 전의 크기로 되돌린다. 버튼은 머리말 오른쪽에 있다:
  * 대화창의 오른쪽은 움직이지 않아서, 크기가 바뀌어도 버튼의 가로 위치는 그대로다 (창이 위로 커지면 버튼도 그만큼 올라간다).
  *
@@ -86,6 +89,27 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
     setSizeBeforeMax(alreadyMax ? null : panelSize);
     setPanelSize(maxSize);
   };
+
+  // 창 상태 보관 (아래의 savePanel, loadPanel): 새로고침하기 전의 열림 상태와 크기를 되살리고, 바뀔 때마다 적어 둔다.
+  // 되살리기는 처음 그린 뒤에 한다. 서버가 그린 화면(닫힌 창)과 브라우저의 첫 화면이 같아야 하기 때문이다.
+  // 그래서 열려 있던 창은 페이지가 뜬 직후에 나타난다. panelRestored는 되살리기 전의 처음 값이 저장된 값을 덮어쓰지 않게 막는다.
+  const [panelRestored, setPanelRestored] = useState(false);
+  /** 지금 열려 있는 창이 새로고침으로 되살아난 것인지 (사용자가 방금 연 것이 아니다). ChatPanel이 포커스를 둘지 정할 때 본다 */
+  const reopenedRef = useRef(false);
+  useEffect(() => {
+    const saved = loadPanel();
+    if (saved) {
+      setOpen(saved.open);
+      setPanelSize(saved.size);
+      setSizeBeforeMax(saved.sizeBeforeMax);
+      reopenedRef.current = saved.open;
+    }
+    setPanelRestored(true);
+  }, []);
+  useEffect(() => {
+    if (panelRestored) savePanel(open, panelSize, sizeBeforeMax);
+  }, [open, panelSize, sizeBeforeMax, panelRestored]);
+
   // 대화는 여기서 들고 있어서, 창을 닫았다 열어도 남아 있다.
   const chat = useChat(endpoint);
   const narrow = useNarrowScreen();
@@ -156,6 +180,8 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
       return;
     }
     closingRef.current = true;
+    // 닫히는 움직임이 끝나기 전에 새로고침해도 닫힌 채로 시작하게, 닫힌 것으로 먼저 적어 둔다.
+    savePanel(false, panelSize, sizeBeforeMax);
 
     // 끝난 모습을 요소에 적어 둔다. 움직임이 끝나고 화면에서 빠지기까지의 한순간에 원래 모습이 다시 보이지 않게 한다.
     let exit: Animation;
@@ -180,7 +206,14 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
     exit.onfinish = finishClose;
     exit.oncancel = finishClose;
   };
-  const toggle = () => (open ? close() : setOpen(true));
+  const toggle = () => {
+    if (open) {
+      close();
+      return;
+    }
+    reopenedRef.current = false;
+    setOpen(true);
+  };
 
   // 캐릭터가 보여 줄 대화 상태 (동작은 ChatMascot.tsx 참고)
   //   - failed는 요청이 실패했을 때만이다. "자료가 없다"는 답변은 정상 답변이므로 done이다.
@@ -231,6 +264,7 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
           chat={chat}
           narrow={narrow}
           panelRef={panelRef}
+          reopenedRef={reopenedRef}
           maximized={sizeBeforeMax !== undefined}
           onClose={close}
           onResize={resizeByDrag}
@@ -327,7 +361,7 @@ type ResizeEdge = 'left' | 'top' | 'corner';
  */
 function panelLimits(panel: HTMLElement): { min: PanelSize; max: PanelSize } {
   const rect = panel.getBoundingClientRect();
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const rem = rootFontSize();
   const roomAbove = rect.bottom - 2 * rem;
   const roomLeft = rect.right - 0.75 * rem;
   const baseW = PANEL_WIDTH_REM * rem;
@@ -342,9 +376,75 @@ function panelLimits(panel: HTMLElement): { min: PanelSize; max: PanelSize } {
   };
 }
 
+/** 1rem이 몇 px인지 (보통 16) */
+function rootFontSize(): number {
+  return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+}
+
+/**
+ * 창 상태 보관. 새로고침해도 대화창이 그전의 모습대로 다시 뜨도록, 열려 있는지와 사용자가 바꾼 크기를 탭의 저장소(sessionStorage)에
+ * 적어 둔다. 대화 내용은 useChat이 따로 적는다 (useChat.ts의 "대화 보관"). 서버 요청은 없다.
+ *   - 탭마다 따로이고, 탭을 닫으면 함께 사라진다.
+ *   - 한 번도 열거나 크기를 바꾸지 않았으면 아무것도 남기지 않는다.
+ *   - 저장소를 쓸 수 없으면 (꺼 둠, 가득 참) 조용히 넘어간다. 그때는 새로고침하면 닫힌 채 기본 크기로 시작한다.
+ *   - 적어 두는 모양을 바꾸면 키 끝의 버전을 올린다. 옛 값은 읽히지 않고 탭이 닫힐 때 사라진다.
+ */
+const PANEL_STORAGE_KEY = 'gli-chat:panel:v1';
+
+/** ChatWidget의 open, panelSize, sizeBeforeMax를 적어 둔다 */
+function savePanel(open: boolean, size: PanelSize | null, sizeBeforeMax: PanelSize | null | undefined): void {
+  try {
+    if (!open && size === null && sizeBeforeMax === undefined) {
+      window.sessionStorage.removeItem(PANEL_STORAGE_KEY);
+      return;
+    }
+    // sizeBeforeMax의 undefined(키우지 않음)와 null(기본 크기에서 키움)은 JSON에서 구별되지 않아, 키웠는지를 따로 적는다.
+    const saved = { open, size, maximized: sizeBeforeMax !== undefined, sizeBeforeMax: sizeBeforeMax ?? null };
+    window.sessionStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify(saved));
+  } catch {
+    // 저장소를 쓸 수 없다. 창은 그대로 쓸 수 있고, 새로고침에만 남지 않는다.
+  }
+}
+
+/** 적어 둔 창 상태를 읽는다. 없거나 읽을 수 없으면 null이다. 저장소의 값은 믿지 않고 하나씩 확인한다 */
+function loadPanel(): { open: boolean; size: PanelSize | null; sizeBeforeMax: PanelSize | null | undefined } | null {
+  try {
+    const raw = window.sessionStorage.getItem(PANEL_STORAGE_KEY);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (typeof saved !== 'object' || saved === null) return null;
+    const { open, size, maximized, sizeBeforeMax } = saved as Record<string, unknown>;
+    const panelSize = readPanelSize(size);
+    return {
+      open: open === true,
+      size: panelSize,
+      // 가장 큰 크기 자체를 읽지 못했으면 "키운 상태"도 아니다.
+      sizeBeforeMax: maximized === true && panelSize !== null ? readPanelSize(sizeBeforeMax) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 저장소에서 읽은 크기. 크기가 아니면 null(기본 크기)이고, 끌어서 만들 수 있는 범위(기본 크기의 3/4부터, 폭 1.5배·높이 두 배까지)를
+ * 벗어난 값은 그 안으로 당긴다. 지금 화면에 들어가는 만큼으로 줄이는 일은 대화창의 className이 한다 (화면이 전보다 작아졌어도 넘치지 않는다).
+ */
+function readPanelSize(value: unknown): PanelSize | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { w, h } = value as Record<string, unknown>;
+  if (typeof w !== 'number' || typeof h !== 'number' || !Number.isFinite(w) || !Number.isFinite(h)) return null;
+  const baseW = PANEL_WIDTH_REM * rootFontSize();
+  const baseH = PANEL_HEIGHT_REM * rootFontSize();
+  return {
+    w: Math.min(Math.max(w, baseW * PANEL_MIN_SCALE), baseW * PANEL_MAX_WIDTH_SCALE),
+    h: Math.min(Math.max(h, baseH * PANEL_MIN_SCALE), baseH * PANEL_MAX_HEIGHT_SCALE),
+  };
+}
+
 /**
  * 좁은 화면에서 시트를 끌어 내려 닫는 기준.
- *   SHEET_DISMISS_PX        이만큼(px) 넘게 끌어 내리고 놓으면 닫힌다
+ *   SHEET_DISMISS_PX       이만큼(px) 넘게 끌어 내리고 놓으면 닫힌다
  *   SHEET_FLICK_PX_PER_MS   덜 내렸어도 이 빠르기(px/ms)보다 빠르게 아래로 튕기면 닫힌다
  *   SHEET_FLICK_MIN_PX      다만 이만큼(px)은 움직였어야 튕긴 것으로 본다 (살짝 건드린 것은 아니다)
  *   SHEET_FLICK_WITHIN_MS   마지막으로 움직인 뒤 이 시간(ms) 안에 놓아야 튕긴 것이다
@@ -415,13 +515,14 @@ function endSheetDrag(panel: HTMLElement, drag: SheetDrag, y: number, time: numb
 const INPUT_MAX_HEIGHT = 120;
 
 /**
- * 대화창. 버튼을 눌러야 그려지므로 서버에서는 그려지지 않는다.
+ * 대화창. 버튼을 누르거나 새로고침 전의 상태를 되살린 뒤에야 (둘 다 브라우저에서 일어난다) 그려지므로 서버에서는 그려지지 않는다.
  * 그래서 브라우저 언어(navigator.language)를 바로 읽어도 서버·브라우저 결과가 어긋날 일이 없다.
  */
 function ChatPanel({
   chat,
   narrow,
   panelRef,
+  reopenedRef,
   maximized,
   onClose,
   onResize,
@@ -432,6 +533,8 @@ function ChatPanel({
   narrow: boolean;
   /** 대화창 요소. 닫히는 움직임을 주는 ChatWidget이 함께 쓴다 */
   panelRef: RefObject<HTMLElement | null>;
+  /** 이 창이 새로고침으로 되살아난 것인지 (사용자가 방금 연 것이 아니다). 그때는 넓은 화면에서 포커스를 가져오지 않는다 */
+  reopenedRef: RefObject<boolean>;
   /** 닫는다. sheetOffset은 좁은 화면에서 시트가 이미 끌려 내려와 있는 거리(px)다 (끌어 닫을 때) */
   onClose: (sheetOffset?: number) => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
@@ -456,7 +559,10 @@ function ChatPanel({
 
   // 열리면 바로 입력할 수 있게 입력칸에 포커스를 둔다.
   // 터치 기기에서는 두지 않는다: 화면 키보드가 올라와 대화창을 가린다. 그때는 대화창 자체에 두고, 입력칸을 누르면 키보드가 올라온다.
+  // 새로고침으로 되살아난 창은 넓은 화면에서 포커스를 가져오지 않는다. 사용자가 연 것이 아니고, 페이지가 뜨자마자 포커스가
+  // 구석의 입력칸에 가 있으면 키보드로 페이지를 넘기거나 처음부터 읽어 가는 데 방해가 된다. 좁은 화면에서는 시트가 화면을 덮으므로 그대로 둔다.
   useEffect(() => {
+    if (reopenedRef.current && !window.matchMedia(NARROW_QUERY).matches) return;
     const touchDevice = window.matchMedia('(pointer: coarse)').matches;
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
   }, []);
