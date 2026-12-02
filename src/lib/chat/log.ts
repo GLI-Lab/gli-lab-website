@@ -20,6 +20,7 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTi
  *   - `<prefix>:limited:<날짜>`  해시. 필드 = 걸린 한도(minute, day, total), 값 = 거절한 횟수
  *   - 기록은 한 건마다 쓴 때부터 CHAT_LOG_RETENTION_DAYS일이 지나면 자동으로 지워진다 (보관 기간이 칸마다 붙는다. store.ts의
  *     setHashFieldWithExpiry). 거절 횟수는 그 날짜의 키가 마지막으로 쓴 뒤 같은 기간이 지나면 통째로 지워진다.
+ *   - 방문자가 답변에 남긴 평가는 같은 날짜의 다른 키(`<prefix>:feedback:<날짜>`)에 따로 쌓인다 (feedback.ts).
  *   - prefix는 사용 한도와 같다: 로컬 개발 서버면 `chat-dev`, 그 밖에는 `chat`.
  *
  * 크기: 하루 전체 한도(RATE_LIMITS.totalPerDay)가 하루에 남는 기록 수의 상한이기도 하다.
@@ -115,7 +116,8 @@ export function readPlace(request: Request): ChatLogPlace | undefined {
 /** 로컬 개발 서버에서 위치 헤더가 없을 때 대신 남기는 표본 */
 const DEV_SAMPLE_PLACE: ChatLogPlace = { country: 'KR', region: '11', city: 'localhost', postal: '' };
 
-const RETENTION_SECONDS = 60 * 60 * 24 * CHAT_LOG_RETENTION_DAYS;
+/** 기록을 쓴 뒤 남아 있는 시간(초). 답변 평가(feedback.ts)도 같은 기간을 쓴다 */
+export const RETENTION_SECONDS = 60 * 60 * 24 * CHAT_LOG_RETENTION_DAYS;
 
 /** 기록을 쓸 때 Redis를 이 시간 넘게 기다리지 않는다. 답변을 다 보낸 뒤의 일이라 방문자는 기다리지 않는다. */
 const WRITE_TIMEOUT_MS = 3000;

@@ -12,9 +12,9 @@ import {
   type RefObject,
 } from 'react';
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
-import { LuMaximize2, LuMinimize2 } from 'react-icons/lu';
+import { LuMaximize2, LuMinimize2, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
-import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT } from '@/lib/chat/contract';
+import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatRating } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
@@ -54,6 +54,9 @@ import { useChat, type UiMessage } from './useChat';
  * 새로고침하면 기본 크기로 돌아간다.
  * 머리말의 "크게 보기" 버튼은 한 번에 가장 큰 크기로 키우고, 다시 누르면 누르기 전의 크기로 되돌린다. 버튼은 머리말 오른쪽에 있다:
  * 대화창의 오른쪽은 움직이지 않아서, 크기가 바뀌어도 버튼의 가로 위치는 그대로다 (창이 위로 커지면 버튼도 그만큼 올라간다).
+ *
+ * 끝까지 받은 가장 최근 답변 아래에는 평가 버튼(도움이 됐어요 / 안 됐어요)이 한 쌍 뜬다 (MessageBubble). 누르면 서버에 남고,
+ * 관리자 화면(/admin/chatbot)에서 본다. 서버가 기록을 남기지 못하는 동안에는 뜨지 않는다.
  *
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
  */
@@ -717,7 +720,17 @@ function ChatPanel({
       {t.intro}
     </Bubble>
   );
-  const bubbles = chat.messages.map((message) => <MessageBubble key={message.id} message={message} t={t} onSiteLink={leaveForPage} />);
+  // 평가 버튼은 맨 마지막 말풍선이 끝까지 받은 답변일 때 그 아래에만 둔다 (MessageBubble). 그래서 화면에는 늘 한 쌍만 보인다.
+  const lastMessageId = chat.messages[chat.messages.length - 1]?.id;
+  const bubbles = chat.messages.map((message) => (
+    <MessageBubble
+      key={message.id}
+      message={message}
+      t={t}
+      onSiteLink={leaveForPage}
+      onRate={message.id === lastMessageId ? (rating) => chat.rate(message.id, rating) : undefined}
+    />
+  ));
   const list = (
     <div
       key="list"
@@ -935,22 +948,84 @@ function ChatPanel({
   );
 }
 
-function MessageBubble({ message, t, onSiteLink }: { message: UiMessage; t: Strings; onSiteLink: () => void }) {
+/**
+ * 주고받은 말풍선 하나. 답변이면 그 아래에 평가(도움이 됐어요 / 안 됐어요)가 붙을 수 있다.
+ *   - 평가할 수 있는 것은 끝까지 받은 답변뿐이다. 오는 중이거나, 실패했거나, 방문자가 멈춘 답변에는 붙지 않는다
+ *     (서버가 기록을 남기지 못하는 동안에도 붙지 않는다. useChat의 answerToken 참고).
+ *   - 버튼은 onRate를 받은 말풍선, 곧 대화의 맨 마지막 말풍선에만 보인다. 누른 쪽은 안이 채워진 초록 아이콘이 되고, 다시 누르면 평가를 지운다.
+ *     누를 때마다 바로 서버에 보낸다 (모아 두었다가 보내지 않는다. useChat의 rate).
+ *   - 다음 질문을 보내면 버튼은 사라진다. 평가를 남겼던 답변에는 누른 쪽 아이콘 하나만 작게 남는다 (누를 수 없다).
+ */
+function MessageBubble({
+  message,
+  t,
+  onSiteLink,
+  onRate,
+}: {
+  message: UiMessage;
+  t: Strings;
+  onSiteLink: () => void;
+  onRate?: (rating: ChatRating | null) => void;
+}) {
   const waiting = message.state === 'streaming' && !message.content;
   // 답변 속의 주소만 링크로 바꾼다. 방문자가 적은 글은 그대로 둔다.
   const content = message.role === 'assistant' ? <LinkedText text={message.content} onSiteLink={onSiteLink} /> : message.content;
+  const ratable = message.role === 'assistant' && message.state === 'done' && !!message.answerToken;
 
   return (
-    <Bubble role={message.role}>
-      {waiting ? <TypingDots /> : content}
-      {message.state === 'failed' && (
-        <span className={`block text-[13px] text-red-600 sm:text-[13.5px] ${message.content ? 'mt-2' : ''}`}>
-          {t.failures[message.failure ?? 'network']}
-        </span>
+    <div>
+      <Bubble role={message.role}>
+        {waiting ? <TypingDots /> : content}
+        {message.state === 'failed' && (
+          <span className={`block text-[13px] text-red-600 sm:text-[13.5px] ${message.content ? 'mt-2' : ''}`}>
+            {t.failures[message.failure ?? 'network']}
+          </span>
+        )}
+      </Bubble>
+      {/* aria-live="off": 대화 목록은 새 글을 읽어 주는 영역이다. 버튼이 나타날 때마다 그 이름까지 읽지 않게 한다. */}
+      {ratable && onRate && (
+        <div className="mt-0.5 flex pl-1" aria-live="off">
+          {RATINGS.map((rating) => {
+            const chosen = message.rating === rating;
+            const Icon = RATING_ICONS[rating];
+            return (
+              <button
+                key={rating}
+                type="button"
+                onClick={() => onRate(chosen ? null : rating)}
+                aria-pressed={chosen}
+                aria-label={t.rate[rating]}
+                title={t.rate[rating]}
+                // 손가락으로 누르는 좁은 화면에서는 버튼을 조금 크게 둔다 (26x28px, 넓은 화면 22x24px). 아이콘 크기는 같다.
+                // 두 버튼은 틈 없이 붙어 있다. 아이콘(14px) 사이는 좁은 화면 12px, 넓은 화면 8px이다.
+                className={`flex h-7 w-[26px] items-center justify-center rounded-md transition sm:h-6 sm:w-[22px] ${
+                  chosen ? 'text-brand-primary' : 'text-text-muted hover:text-text-secondary'
+                }`}
+              >
+                {/* 선으로 된 아이콘이다. 누른 쪽은 안을 같은 색으로 채운다. */}
+                <Icon size={14} aria-hidden="true" fill={chosen ? 'currentColor' : 'none'} />
+              </button>
+            );
+          })}
+        </div>
       )}
-    </Bubble>
+      {ratable && !onRate && message.rating && (
+        <div className="mt-1 flex pl-2 text-text-muted" role="img" aria-label={t.rated[message.rating]} title={t.rated[message.rating]}>
+          {message.rating === 'up' ? (
+            <LuThumbsUp size={12} aria-hidden="true" fill="currentColor" />
+          ) : (
+            <LuThumbsDown size={12} aria-hidden="true" fill="currentColor" />
+          )}
+        </div>
+      )}
+    </div>
   );
 }
+
+const RATINGS: readonly ChatRating[] = ['up', 'down'];
+
+/** 평가 버튼의 아이콘. 머리말의 크기 버튼과 같은 계열(lu)이다 */
+const RATING_ICONS = { up: LuThumbsUp, down: LuThumbsDown } as const;
 
 /**
  * 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다).
@@ -1016,6 +1091,10 @@ interface Strings {
   restoreSize: string;
   reset: string;
   close: string;
+  /** 답변 아래 평가 버튼의 이름 */
+  rate: Record<ChatRating, string>;
+  /** 지난 답변에 남아 있는 평가 표시의 이름 */
+  rated: Record<ChatRating, string>;
   failures: Record<ChatFailure, string>;
 }
 
@@ -1035,6 +1114,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     restoreSize: '원래 크기로',
     reset: '대화 지우기',
     close: '닫기',
+    rate: { up: '도움이 됐어요', down: '도움이 안 됐어요' },
+    rated: { up: '도움이 됐다고 평가함', down: '도움이 안 됐다고 평가함' },
     failures: {
       rate_limited: '사용 한도를 넘었습니다. 나중에 다시 시도해 주세요.',
       not_configured: '챗봇이 아직 설정되지 않았습니다.',
@@ -1058,6 +1139,8 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     restoreSize: 'Restore size',
     reset: 'Clear conversation',
     close: 'Close',
+    rate: { up: 'Helpful', down: 'Not helpful' },
+    rated: { up: 'Rated helpful', down: 'Rated not helpful' },
     failures: {
       rate_limited: 'Usage limit reached. Please try again later.',
       not_configured: 'The chatbot is not set up yet.',

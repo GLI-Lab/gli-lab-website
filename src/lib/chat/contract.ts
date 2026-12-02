@@ -1,10 +1,17 @@
 /**
  * 챗봇 위젯과 챗봇 API가 주고받는 형식. 양쪽이 함께 쓰는 유일한 파일이다.
  *
- *   요청  POST <endpoint>, Content-Type: application/json, 본문 = ChatRequestBody
+ * 같은 주소로 두 가지 요청을 보낸다. 본문의 모양으로 구분한다.
+ *
+ *   질문  POST <endpoint>, Content-Type: application/json, 본문 = ChatRequestBody
  *   응답  성공 → 200, text/plain 스트림. 답변 글자가 생성되는 대로 이어서 온다.
+ *                헤더에 이 답변을 가리키는 표가 실려 온다 (CHAT_ANSWER_HEADER). 평가를 보낼 때 쓴다.
  *         실패 → 4xx/5xx, application/json, 본문 = ChatErrorBody
  *         사용 한도를 센 응답이면 성공이든 실패든 헤더에 방문자의 오늘 사용량이 실려 온다 (CHAT_USAGE_HEADERS)
+ *
+ *   평가  POST <endpoint>, Content-Type: application/json, 본문 = ChatFeedbackBody
+ *   응답  성공 → 204 (본문 없음)
+ *         실패 → 4xx/5xx, application/json, 본문 = ChatErrorBody
  *
  * 파일 위치
  *   src/lib/chat/         API. 이 폴더가 통째로 "나중에 다른 저장소·서버로 옮길 수 있는 부분"이다.
@@ -20,7 +27,8 @@
  * 옮길 때 할 일
  *   1. 이 폴더를 새 프로젝트로 복사하고, 그쪽 서버의 POST 경로에 handleChatRequest를 연결한다.
  *   2. 주소가 달라지므로 새 서버의 응답에 CORS 헤더를 붙인다 (지금은 같은 주소라 없다).
- *      사용량 헤더(CHAT_USAGE_HEADERS)는 Access-Control-Expose-Headers에도 적어야 위젯이 읽을 수 있다.
+ *      사용량 헤더(CHAT_USAGE_HEADERS)와 답변 표 헤더(CHAT_ANSWER_HEADER)는 Access-Control-Expose-Headers에도 적어야
+ *      위젯이 읽을 수 있다.
  *   3. layout.tsx의 <ChatWidget />에 endpoint="https://…"를 넘기고 `src/app/api/chat`을 지운다.
  *   4. 이 폴더에는 이 파일만 남기고 나머지를 지운다. 위젯이 이 파일을 계속 쓴다.
  */
@@ -58,6 +66,32 @@ export interface ChatUsage {
 /** ChatUsage를 실어 보내는 응답 헤더. 서버가 한도를 세지 못했으면(Redis를 쓸 수 없을 때) 붙지 않는다. */
 export const CHAT_USAGE_HEADERS = { limit: 'X-RateLimit-Limit', remaining: 'X-RateLimit-Remaining' } as const;
 
+/**
+ * 답변 하나를 가리키는 표를 실어 보내는 응답 헤더. 답변 스트림을 여는 응답에만 붙는다.
+ * 표는 서버가 만든 기록 id에 서명을 붙인 글자다 (`feedback.ts`). 위젯은 뜻을 모르는 채로 들고 있다가, 방문자가 그 답변을
+ * 평가하면 ChatFeedbackBody에 그대로 넣어 돌려준다. 서버가 기록을 남기지 못하는 동안(Redis를 쓸 수 없을 때)에는 붙지 않는다.
+ */
+export const CHAT_ANSWER_HEADER = 'X-Chat-Answer';
+
+/** 방문자가 답변에 남기는 평가: 도움이 됐다(up), 도움이 안 됐다(down) */
+export type ChatRating = 'up' | 'down';
+
+/**
+ * 답변 하나에 대한 평가. 같은 답변에 다시 보내면 나중 것이 남는다.
+ * 서버는 표를 만든 지 FEEDBACK_WINDOW_HOURS시간 안의 평가만 받는다.
+ */
+export interface ChatFeedbackBody {
+  feedback: {
+    /** 답변 응답의 CHAT_ANSWER_HEADER로 받은 표 */
+    answer: string;
+    /** null이면 남겼던 평가를 지운다 */
+    rating: ChatRating | null;
+  };
+}
+
+/** 답변을 받은 뒤 평가를 보낼 수 있는 시간. 지나면 서버가 받지 않는다 (invalid_request). */
+export const FEEDBACK_WINDOW_HOURS = 24;
+
 export type ChatRole = 'user' | 'assistant';
 
 export interface ChatMessage {
@@ -84,9 +118,9 @@ export interface ChatRequestBody {
 
 /**
  * 실패 종류.
- *   invalid_request  요청 형식이 잘못됨 (400)
+ *   invalid_request  요청 형식이 잘못됨 (400). 평가 요청에서는 표가 틀렸거나 평가할 수 있는 시간이 지났을 때도 이 값이다
  *   rate_limited     사용 한도를 넘음 (429, Retry-After 헤더에 남은 초)
- *   not_configured   서버에 API 키가 없음 (503)
+ *   not_configured   서버에 API 키가 없음 (503). 평가 요청에서는 평가를 저장하지 못했다는 뜻이다 (Redis를 쓸 수 없음)
  *   upstream_error   모델 API 호출이 실패함 (502)
  */
 export type ChatErrorCode = 'invalid_request' | 'rate_limited' | 'not_configured' | 'upstream_error';

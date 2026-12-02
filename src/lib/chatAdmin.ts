@@ -1,5 +1,6 @@
 import { RATE_LIMITS, readChatServerConfig } from '@/lib/chat/config';
-import { CHAT_LOG_RETENTION_DAYS } from '@/lib/chat/contract';
+import { CHAT_LOG_RETENTION_DAYS, type ChatRating } from '@/lib/chat/contract';
+import { feedbackKey } from '@/lib/chat/feedback';
 import { limitedKey, logDay, logKey, type ChatLogEntry, type ChatLogStatus } from '@/lib/chat/log';
 import { dailyTotalKey } from '@/lib/chat/rateLimit';
 import { getRedis, type ChatDataset } from '@/lib/chat/store';
@@ -13,7 +14,9 @@ import type { ChatAdminData, ChatAdminDay, ChatAdminResult, ChatAdminSettings } 
  * 어느 기록을 다루는지: 모든 함수가 첫 인자로 dataset을 받는다. 'production'이면 배포된 사이트가 쌓는 기록(`chat`),
  * 'development'면 로컬 개발 서버가 쌓는 기록(`chat-dev`)이다. 둘은 같은 Redis에 있어서, 어느 서버에서 실행하든 둘 다 다룰 수 있다.
  *
- * 삭제는 되돌릴 수 없다. 기록(질문·답변)과 한도 거절 횟수만 지우고, 사용 한도를 세는 숫자(`<prefix>:rl:…`)는 건드리지 않는다.
+ * 방문자가 답변에 남긴 평가(`src/lib/chat/feedback.ts`)도 여기서 함께 읽고, 기록을 지울 때 함께 지운다.
+ *
+ * 삭제는 되돌릴 수 없다. 기록(질문·답변), 그 평가, 한도 거절 횟수만 지우고, 사용 한도를 세는 숫자(`<prefix>:rl:…`)는 건드리지 않는다.
  * 그래서 기록을 지워도 그날의 남은 한도는 늘어나지 않는다.
  */
 
@@ -83,7 +86,8 @@ export async function readChatAdminData(dataset: ChatDataset, requestedDay: stri
   const day = requestedDay && dayList.includes(requestedDay) ? requestedDay : dayList[0];
 
   try {
-    // 날짜마다 두 개씩(기록 수, 거절 횟수), 그리고 펼쳐 볼 날짜의 기록과 오늘 사용량을 한 번의 요청으로 읽는다.
+    // 날짜마다 두 개씩(기록 수, 거절 횟수), 그리고 펼쳐 볼 날짜의 기록, 오늘 사용량, 그 날짜의 평가를 한 번의 요청으로 읽는다.
+    // 명령 수는 "(보관 일수 + 1) × 2 + 3"이다. 바꾸면 src/components/Chat/README.md의 7)도 고친다.
     const pipeline = redis.pipeline();
     for (const item of dayList) {
       pipeline.hlen(logKey(dataset, item));
@@ -91,6 +95,7 @@ export async function readChatAdminData(dataset: ChatDataset, requestedDay: stri
     }
     pipeline.hgetall(logKey(dataset, day));
     pipeline.get(dailyTotalKey(dataset, now));
+    pipeline.hgetall(feedbackKey(dataset, day));
     const results = (await pipeline.exec()) as unknown[];
 
     const days: ChatAdminDay[] = dayList.map((item, index) => {
@@ -108,7 +113,15 @@ export async function readChatAdminData(dataset: ChatDataset, requestedDay: stri
       .filter((entry): entry is ChatLogEntry => entry != null)
       .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 
-    return { dataset, today: dayList[0], days, day, entries, usedToday: toCount(results[dayList.length * 2 + 1]) };
+    // 평가는 지금 남아 있는 기록의 것만 넘긴다 (기록이 먼저 지워진 평가는 화면에 붙일 곳이 없다).
+    const storedRatings = (results[dayList.length * 2 + 2] ?? {}) as Record<string, unknown>;
+    const ratings: Record<string, ChatRating> = {};
+    for (const entry of entries) {
+      const rating = storedRatings[entry.id];
+      if (rating === 'up' || rating === 'down') ratings[entry.id] = rating;
+    }
+
+    return { dataset, today: dayList[0], days, day, entries, ratings, usedToday: toCount(results[dayList.length * 2 + 1]) };
   } catch (error) {
     console.error(`Failed to read chat admin data (${dataset}/${day}):`, error);
     return null;
@@ -139,7 +152,13 @@ export async function deleteChatLogEntries(dataset: ChatDataset, day: string, id
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
   try {
-    const removed = toCount(await redis.hdel(logKey(dataset, day), ...ids));
+    // 기록과 그 기록에 달린 평가를 함께 지운다.
+    const results = (await redis
+      .pipeline()
+      .hdel(logKey(dataset, day), ...ids)
+      .hdel(feedbackKey(dataset, day), ...ids)
+      .exec()) as unknown[];
+    const removed = toCount(results[0]);
     // 이미 없던 기록도 성공으로 본다. 화면을 다시 그려 지금 상태를 보여 주기 위해서다.
     return { ok: true, message: removed > 0 ? `기록 ${removed}건을 삭제했습니다.` : '이미 삭제된 기록입니다.' };
   } catch (error) {
@@ -147,7 +166,7 @@ export async function deleteChatLogEntries(dataset: ChatDataset, day: string, id
   }
 }
 
-/** 한 날짜의 기록 전체와 그날의 한도 거절 횟수를 지운다 */
+/** 한 날짜의 기록 전체와 그 평가, 그날의 한도 거절 횟수를 지운다 */
 export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promise<ChatAdminResult> {
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
@@ -155,7 +174,7 @@ export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promi
     const results = (await redis
       .pipeline()
       .hlen(logKey(dataset, day))
-      .del(logKey(dataset, day), limitedKey(dataset, day))
+      .del(logKey(dataset, day), limitedKey(dataset, day), feedbackKey(dataset, day))
       .exec()) as unknown[];
     const removed = toCount(results[0]);
     if (removed === 0 && toCount(results[1]) === 0) return { ok: true, message: '지울 기록이 없습니다.' };
@@ -165,7 +184,7 @@ export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promi
   }
 }
 
-/** 남아 있는 기록과 한도 거절 횟수를 모두 지운다 */
+/** 남아 있는 기록과 그 평가, 한도 거절 횟수를 모두 지운다 */
 export async function deleteAllChatLogs(dataset: ChatDataset): Promise<ChatAdminResult> {
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
@@ -176,7 +195,7 @@ export async function deleteAllChatLogs(dataset: ChatDataset): Promise<ChatAdmin
 
     const pipeline = redis.pipeline();
     for (const day of dayList) pipeline.hlen(logKey(dataset, day));
-    pipeline.del(...dayList.flatMap((day) => [logKey(dataset, day), limitedKey(dataset, day)]));
+    pipeline.del(...dayList.flatMap((day) => [logKey(dataset, day), limitedKey(dataset, day), feedbackKey(dataset, day)]));
     const results = (await pipeline.exec()) as unknown[];
 
     const removed = results.slice(0, dayList.length).reduce<number>((sum, count) => sum + toCount(count), 0);

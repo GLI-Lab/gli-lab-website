@@ -1,9 +1,12 @@
 import {
+  CHAT_ANSWER_HEADER,
   CHAT_LIMITS,
   CHAT_USAGE_HEADERS,
   type ChatErrorBody,
   type ChatErrorCode,
+  type ChatFeedbackBody,
   type ChatMessage,
+  type ChatRating,
   type ChatRequestBody,
   type ChatUsage,
 } from '@/lib/chat/contract';
@@ -62,20 +65,26 @@ export function newConversationId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** 응답 헤더에 실려 온 값을 받는 함수들. 둘 다 답변 글자보다 먼저, 값이 있을 때만 한 번 부른다. */
+export interface StreamChatListeners {
+  /** 방문자의 오늘 사용량. 한도에 걸려 실패한 응답에도 실려 온다 */
+  usage?: (usage: ChatUsage) => void;
+  /** 이 답변을 가리키는 표. 평가를 보낼 때(sendFeedback) 돌려준다. 답변을 여는 응답에만 실려 온다 */
+  answer?: (token: string) => void;
+}
+
 /**
  * 질문을 보내고, 답변을 도착하는 조각 단위로 내놓는다.
  *
  *   for await (const piece of streamChat(endpoint, { messages, conversation }, signal)) { … }
  *
  * 실패하면 ChatApiError를 던진다. signal로 끊으면 fetch가 던지는 AbortError가 그대로 나온다.
- *
- * @param onUsage 응답에 방문자의 오늘 사용량이 실려 있으면 답변 글자보다 먼저 한 번 부른다. 한도에 걸려 실패한 응답에도 실려 온다.
  */
 export async function* streamChat(
   endpoint: string,
   body: ChatRequestBody,
   signal: AbortSignal,
-  onUsage?: (usage: ChatUsage) => void
+  listeners: StreamChatListeners = {}
 ): AsyncGenerator<string> {
   let response: Response;
   try {
@@ -91,11 +100,14 @@ export async function* streamChat(
   }
 
   const usage = readUsage(response);
-  if (usage) onUsage?.(usage);
+  if (usage) listeners.usage?.(usage);
 
   if (!response.ok || !response.body) {
     throw new ChatApiError(await readFailure(response));
   }
+
+  const answer = response.headers.get(CHAT_ANSWER_HEADER);
+  if (answer) listeners.answer?.(answer);
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -112,6 +124,25 @@ export async function* streamChat(
     throw new ChatApiError('network');
   } finally {
     reader.releaseLock();
+  }
+}
+
+/**
+ * 답변 하나에 대한 평가를 보낸다. rating이 null이면 남겼던 평가를 지운다.
+ * @param answer 그 답변을 받을 때 온 표 (StreamChatListeners의 answer)
+ * @returns 서버가 받았는지. 받지 못한 이유는 구분하지 않는다 (화면은 누르기 전으로 되돌릴 뿐이다)
+ */
+export async function sendFeedback(endpoint: string, answer: string, rating: ChatRating | null): Promise<boolean> {
+  const body: ChatFeedbackBody = { feedback: { answer, rating } };
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

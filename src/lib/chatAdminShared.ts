@@ -4,11 +4,12 @@
  * (`import type`은 괜찮다. 타입만 가져오고 코드는 딸려 오지 않는다.)
  */
 
+import type { ChatRating } from '@/lib/chat/contract';
 import type { ChatLogEntry, ChatLogStatus } from '@/lib/chat/log';
 import type { RateLimitScope } from '@/lib/chat/rateLimit';
 import type { ChatDataset } from '@/lib/chat/store';
 
-export type { ChatDataset, ChatLogEntry, ChatLogStatus, RateLimitScope };
+export type { ChatDataset, ChatLogEntry, ChatLogStatus, ChatRating, RateLimitScope };
 
 /** 주소의 ?data= 값으로도 쓴다 */
 export const CHAT_DATASETS: readonly ChatDataset[] = ['production', 'development'];
@@ -55,6 +56,8 @@ export interface ChatAdminData {
   day: string;
   /** 그 날짜의 기록. 시간순 (오래된 것이 앞) */
   entries: ChatLogEntry[];
+  /** 그 날짜의 기록에 방문자가 남긴 평가. 기록 id → 평가. 평가가 없는 기록은 들어 있지 않다 */
+  ratings: Record<string, ChatRating>;
   /** 사이트 전체 하루 한도에서 지금까지 쓴 건수. 거절된 요청도 포함한다 (UTC 날짜 기준이라 오전 9시에 0이 된다) */
   usedToday: number;
 }

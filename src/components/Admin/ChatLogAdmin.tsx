@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
-import { IoChevronDown, IoChevronForward, IoFunnel } from 'react-icons/io5';
+import { IoChevronDown, IoChevronForward, IoFunnel, IoThumbsDown, IoThumbsUp } from 'react-icons/io5';
 
 import {
   deleteAllChatLogsAction,
@@ -21,6 +21,7 @@ import {
   type ChatDataset,
   type ChatLogEntry,
   type ChatLogStatus,
+  type ChatRating,
 } from '@/lib/chatAdminShared';
 
 /**
@@ -40,11 +41,14 @@ import {
  *   - 답변이 없는 기록(실패 등)도 펼칠 수 있고, 그때는 부가 정보만 나온다.
  * 검색어가 답변에 들어 있으면 그 답변은 처음부터 펼쳐 둔다 (왜 걸렸는지 보이도록).
  *
- * 걸러 보기(실패만, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
- * 실패한 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
+ * 방문자가 답변에 남긴 평가(위젯의 "도움이 됐어요 / 안 됐어요")는 질문 옆에 표시로 붙는다. 그날의 평가 수는 요약 줄에 있고,
+ * "도움 안 됨만"으로 걸러 볼 수 있다. 평가는 기록과 함께 지워진다.
+ *
+ * 걸러 보기(실패만, 도움 안 됨만, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
+ * 실패했거나 나쁜 평가를 받은 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
  */
 
-type StatusFilter = 'all' | 'failed';
+type StatusFilter = 'all' | 'failed' | 'down';
 
 type Dialog =
   | { type: 'entries'; target: 'entry' | 'conversation'; entries: ChatLogEntry[] }
@@ -83,7 +87,11 @@ const isFailed = (entry: ChatLogEntry) => entry.status !== 'ok' && entry.status 
 const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: '전체' },
   { value: 'failed', label: '실패만' },
+  { value: 'down', label: '도움 안 됨만' },
 ];
+
+/** 방문자가 남긴 평가의 이름. 위젯의 버튼("도움이 됐어요", "도움이 안 됐어요")을 줄여 쓴다 */
+const RATING_LABEL: Record<ChatRating, string> = { up: '도움됨', down: '도움 안 됨' };
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -108,13 +116,14 @@ function formatClock(at: number): string {
 
 const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
 
-/** 기록 한 건의 부가 정보 한 줄: 첫 글자까지 걸린 시간, 전체 시간, 질문할 때 보던 페이지, 모델 */
-function describeEntry(entry: ChatLogEntry): string {
+/** 기록 한 건의 부가 정보 한 줄: 첫 글자까지 걸린 시간, 전체 시간, 질문할 때 보던 페이지, 모델, (있으면) 방문자의 평가 */
+function describeEntry(entry: ChatLogEntry, rating: ChatRating | undefined): string {
   return [
     entry.firstMs != null && `첫 글자까지 ${formatSeconds(entry.firstMs)}`,
     `전체 ${formatSeconds(entry.ms)}`,
     entry.page && `페이지 ${entry.page}`,
     entry.model,
+    rating && `방문자 평가 ${RATING_LABEL[rating]}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -163,7 +172,7 @@ function groupConversations(entries: ChatLogEntry[]): Conversation[] {
 }
 
 export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
-  const { dataset, day, days, entries, today, usedToday } = data;
+  const { dataset, day, days, entries, ratings, today, usedToday } = data;
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [query, setQuery] = useState('');
@@ -190,11 +199,11 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
       if (visitorFilter != null && conversation.visitor !== visitorFilter) return false;
       return conversation.entries.some(
         (entry) =>
-          (statusFilter === 'all' || isFailed(entry)) &&
+          (statusFilter === 'all' || (statusFilter === 'failed' ? isFailed(entry) : ratings[entry.id] === 'down')) &&
           (needle === '' || entry.question.toLowerCase().includes(needle) || entry.answer.toLowerCase().includes(needle))
       );
     });
-  }, [conversations, statusFilter, needle, visitorFilter]);
+  }, [conversations, statusFilter, needle, visitorFilter, ratings]);
 
   const summary = useMemo(
     () => ({
@@ -202,8 +211,10 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
       failed: entries.filter(isFailed).length,
       stopped: entries.filter((entry) => entry.status === 'stopped').length,
       firstMs: median(entries.flatMap((entry) => (entry.firstMs == null ? [] : [entry.firstMs]))),
+      ratedUp: entries.filter((entry) => ratings[entry.id] === 'up').length,
+      ratedDown: entries.filter((entry) => ratings[entry.id] === 'down').length,
     }),
-    [entries]
+    [entries, ratings]
   );
 
   const selectedDay = days.find((item) => item.day === day);
@@ -258,6 +269,23 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
       >
         {STATUS_LABEL[entry.status]}
         {detail}
+      </span>
+    );
+  };
+
+  /** 방문자가 그 답변에 남긴 평가의 표시. 남기지 않았으면 없다 */
+  const ratingBadge = (entry: ChatLogEntry) => {
+    const rating = ratings[entry.id];
+    if (!rating) return null;
+    return (
+      <span
+        title={`방문자가 이 답변을 "${RATING_LABEL[rating]}"으로 평가했습니다.`}
+        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] font-medium ${
+          rating === 'up' ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'
+        }`}
+      >
+        {rating === 'up' ? <IoThumbsUp aria-hidden="true" size={11} /> : <IoThumbsDown aria-hidden="true" size={11} />}
+        {RATING_LABEL[rating]}
       </span>
     );
   };
@@ -429,6 +457,12 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
             )}
             {summary.stopped > 0 && <> · 중단 {formatCount(summary.stopped)}건</>}
             {summary.firstMs != null && <> · 첫 글자까지 {formatSeconds(summary.firstMs)} (중앙값)</>}
+            {(summary.ratedUp > 0 || summary.ratedDown > 0) && (
+              <>
+                {' '}· 평가: {RATING_LABEL.up} {formatCount(summary.ratedUp)}건, {RATING_LABEL.down}{' '}
+                <span className={summary.ratedDown > 0 ? 'font-medium text-amber-800' : ''}>{formatCount(summary.ratedDown)}</span>건
+              </>
+            )}
             {selectedLimitedTotal > 0 && (
               <span className="block text-red-700">
                 한도 거절 {formatCount(selectedLimitedTotal)}건 (방문자 1분{' '}
@@ -542,7 +576,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                     <ol className="divide-y divide-gray-100">
                       {conversation.entries.map((entry) => {
                         const open = isAnswerOpen(entry);
-                        const details = describeEntry(entry);
+                        const details = describeEntry(entry, ratings[entry.id]);
                         return (
                           // 한 줄에 시각 · 질문 · 삭제. 펼치면 그 아래에 답변이 시작된 시각 · 답변과 부가 정보가 온다.
                           <li
@@ -582,6 +616,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                                 <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
                               </div>
                               {statusBadge(entry)}
+                              {ratingBadge(entry)}
                             </div>
                             <button
                               type="button"

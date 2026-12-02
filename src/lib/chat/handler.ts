@@ -1,11 +1,13 @@
 import { readChatServerConfig, UPSTREAM_TIMEOUT_MS, type ChatPromptParts } from './config';
 import {
+  CHAT_ANSWER_HEADER,
   CHAT_LIMITS,
   CHAT_USAGE_HEADERS,
   type ChatErrorBody,
   type ChatErrorCode,
   type ChatMessage,
 } from './contract';
+import { issueAnswerToken, saveFeedback } from './feedback';
 import { countLimited, newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
@@ -30,9 +32,14 @@ export interface ChatHandlerOptions {
  * 챗봇 API의 입구. 웹 표준 Request를 받아 Response를 돌려준다 (형식은 ./contract.ts).
  * Next.js에 묶인 코드가 없어서, Request → Response 함수를 받는 서버라면 어디에든 그대로 연결할 수 있다.
  *
- * 순서: 설정 확인 → 요청 형식 검사 → 사용 한도 → 모델 호출 → 기록.
+ * 요청은 두 가지다 (본문의 모양으로 구분한다): 질문, 그리고 받은 답변에 대한 평가.
+ *
+ * 질문의 순서: 설정 확인 → 요청 형식 검사 → 사용 한도 → 모델 호출 → 기록.
  * 형식이 틀린 요청은 한도를 세기 전에 돌려보낸다.
  * 한도를 통과한 질문은 답변과 함께 기록으로 남긴다 (./log.ts). 기록은 답변을 다 보낸 뒤에 쓰므로 응답을 늦추지 않는다.
+ * 답변 응답에는 그 답변을 가리키는 표를 실어 보낸다. 방문자가 평가를 누르면 위젯이 그 표를 돌려준다 (./feedback.ts).
+ *
+ * 평가는 모델을 부르지 않는다. 그래서 API 키가 없어도 받고, 사용 한도에도 넣지 않는다.
  */
 export async function handleChatRequest(request: Request, options: ChatHandlerOptions = {}): Promise<Response> {
   const at = Date.now();
@@ -44,12 +51,16 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
     }
   };
 
+  const json = await readJson(request);
+  const feedbackRequest = readFeedback(json);
+  if (feedbackRequest) return feedbackResponse(feedbackRequest.feedback, at);
+
   const config = readChatServerConfig();
   if (!config) {
     return errorResponse(503, 'not_configured', 'OPENAI_API_KEY is not set on the server.');
   }
 
-  const body = await readBody(request);
+  const body = 'problem' in json ? json.problem : readQuestion(json.value);
   if (typeof body === 'string') {
     return errorResponse(400, 'invalid_request', body);
   }
@@ -72,10 +83,13 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
     });
   }
 
+  /** 이 질문의 기록 id. 답변 응답에 실어 보내는 표(평가용)도 이 값으로 만든다. */
+  const id = newLogId(at);
+
   /** 이 질문의 기록을 남긴다. 어떻게 끝났는지에 따라 달라지는 부분만 받는다. */
   const log = (result: Pick<ChatLogEntry, 'status' | 'answer' | 'firstMs' | 'upstream'>) =>
     writeChatLog({
-      id: newLogId(at),
+      id,
       at,
       visitor,
       conversation,
@@ -105,6 +119,8 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
     );
     keepAlive(answer.done);
 
+    // 기록을 남길 수 없는 서버에서는 표가 없다 (null). 그때는 위젯에 평가 버튼이 뜨지 않는다.
+    const answerToken = await issueAnswerToken(id);
     return new Response(answer.stream, {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -112,6 +128,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
         // 중간 프록시(nginx)가 답변을 모았다가 한꺼번에 보내지 않게 한다.
         'X-Accel-Buffering': 'no',
         ...usageHeaders,
+        ...(answerToken ? { [CHAT_ANSWER_HEADER]: answerToken } : {}),
       },
     });
   } catch (error) {
@@ -132,18 +149,39 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
 /** 기록에서 대화를 묶는 값의 형식. 위젯이 만든 값만 통과한다. */
 const CONVERSATION_ID = /^[a-z0-9]{8,32}$/i;
 
-/** 요청 본문을 읽어 메시지 목록과 대화 id를 돌려준다. 형식이 틀리면 이유를 문자열로 돌려준다. */
-async function readBody(request: Request): Promise<{ messages: ChatMessage[]; conversation: string } | string> {
-  let body: unknown;
+/** 요청 본문을 JSON으로 읽는다. 읽지 못하면 이유(problem)를 돌려준다. */
+async function readJson(request: Request): Promise<{ value: unknown } | { problem: string }> {
   try {
     const raw = await request.text();
     // 글자 수 제한의 몇 배를 넘는 본문은 JSON으로 풀어 보지도 않는다.
-    if (raw.length > CHAT_LIMITS.maxTotalChars * 4) return 'Request body is too large.';
-    body = JSON.parse(raw);
+    if (raw.length > CHAT_LIMITS.maxTotalChars * 4) return { problem: 'Request body is too large.' };
+    return { value: JSON.parse(raw) };
   } catch {
-    return 'Request body must be JSON.';
+    return { problem: 'Request body must be JSON.' };
   }
+}
 
+/**
+ * 평가 요청이면 본문의 `feedback` 칸을 꺼낸다 (contract.ts의 ChatFeedbackBody). 질문 요청이면 undefined.
+ * 칸이 있기만 하면 평가로 본다. 칸 안의 형식은 saveFeedback이 확인한다.
+ */
+function readFeedback(json: { value: unknown } | { problem: string }): { feedback: unknown } | undefined {
+  if (!('value' in json)) return undefined;
+  const body = json.value;
+  if (!body || typeof body !== 'object' || !('feedback' in body)) return undefined;
+  return { feedback: body.feedback };
+}
+
+/** 평가 요청에 답한다. 남겼으면(또는 지웠으면) 204. */
+async function feedbackResponse(feedback: unknown, at: number): Promise<Response> {
+  const result = await saveFeedback(feedback, at);
+  if (result === 'invalid') return errorResponse(400, 'invalid_request', 'The feedback is malformed or no longer accepted.');
+  if (result === 'unavailable') return errorResponse(503, 'not_configured', 'The feedback could not be stored.');
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}
+
+/** 질문 요청의 본문에서 메시지 목록과 대화 id를 꺼낸다. 형식이 틀리면 이유를 문자열로 돌려준다. */
+function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: string } | string {
   const { messages: list, conversation: given } = (body ?? {}) as { messages?: unknown; conversation?: unknown };
   if (!Array.isArray(list) || list.length === 0) return '`messages` must be a non-empty array.';
   if (list.length > CHAT_LIMITS.maxMessages) return `At most ${CHAT_LIMITS.maxMessages} messages are allowed.`;
