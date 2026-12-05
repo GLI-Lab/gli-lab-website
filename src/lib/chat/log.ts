@@ -1,5 +1,4 @@
-import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS } from './contract';
-import type { RateLimitScope } from './rateLimit';
+import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS, koreaDay } from './contract';
 import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTimeout, type ChatDataset } from './store';
 
 /**
@@ -8,8 +7,9 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTi
  *
  * 무엇을 남기나
  *   - 사용 한도를 통과해 모델을 부른 질문은 한 건씩 남긴다 (ChatLogEntry). 모델 호출이 실패한 경우도 포함한다.
- *   - 한도에 걸려 거절한 요청은 내용 없이 횟수만 센다. 거절은 한도 없이 쌓일 수 있어서, 내용까지 남기면
- *     요청을 쏟아붓는 것만으로 저장소를 채울 수 있기 때문이다.
+ *   - 한도에 걸려 거절한 요청은 남기지 않는다 (내용도, 횟수도). 거절은 한도 없이 쌓일 수 있어서, 남기면
+ *     요청을 쏟아붓는 것만으로 저장소를 채우고 Redis 명령을 쓰게 할 수 있기 때문이다.
+ *     (2026-12 초까지는 횟수를 `<prefix>:limited:<날짜>`에 셌다. 그때 쌓인 키는 마지막으로 쓴 때부터 보관 기간이 지나면 저절로 지워진다.)
  *   - 형식이 틀린 요청과 API 키가 없어 거절한 요청은 남기지 않는다.
  *   - IP는 남기지 않는다. 방문자는 한도를 셀 때와 같은 해시 값으로만 구분한다 (store.ts).
  *   - 대략의 위치(나라, 지역, 도시, 우편번호)는 남긴다. 호스팅(Vercel)이 IP로 추정해 요청 헤더에 넣어 주는 값이고,
@@ -17,9 +17,8 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTi
  *
  * 저장 형태 (날짜는 한국 시간 기준. 관리자가 "어제의 대화"를 한국 날짜로 찾기 때문이다)
  *   - `<prefix>:log:<날짜>`      해시. 필드 = 기록 id, 값 = ChatLogEntry. 한 건만 골라 지울 수 있게 해시로 둔다.
- *   - `<prefix>:limited:<날짜>`  해시. 필드 = 걸린 한도(minute, day, total), 값 = 거절한 횟수
  *   - 기록은 한 건마다 쓴 때부터 CHAT_LOG_RETENTION_DAYS일이 지나면 자동으로 지워진다 (보관 기간이 칸마다 붙는다. store.ts의
- *     setHashFieldWithExpiry). 거절 횟수는 그 날짜의 키가 마지막으로 쓴 뒤 같은 기간이 지나면 통째로 지워진다.
+ *     setHashFieldWithExpiry).
  *   - 방문자가 답변에 남긴 평가는 같은 날짜의 다른 키(`<prefix>:feedback:<날짜>`)에 따로 쌓인다 (feedback.ts).
  *   - prefix는 사용 한도와 같다: 로컬 개발 서버면 `chat-dev`, 그 밖에는 `chat`.
  *
@@ -122,17 +121,53 @@ export const RETENTION_SECONDS = 60 * 60 * 24 * CHAT_LOG_RETENTION_DAYS;
 /** 기록을 쓸 때 Redis를 이 시간 넘게 기다리지 않는다. 답변을 다 보낸 뒤의 일이라 방문자는 기다리지 않는다. */
 const WRITE_TIMEOUT_MS = 3000;
 
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-/** 시각이 속한 한국 날짜 ("2026-11-30"). 기록이 쌓이는 키의 날짜다. */
-export const logDay = (at: number) => new Date(at + KST_OFFSET_MS).toISOString().slice(0, 10);
+/** 시각이 속한 한국 날짜 ("2026-11-30"). 기록이 쌓이는 키의 날짜다. 하루 한도를 세는 날짜와 같다 (contract.ts) */
+export const logDay = koreaDay;
 
 export const logKey = (dataset: ChatDataset, day: string) => `${KEY_PREFIXES[dataset]}:log:${day}`;
-export const limitedKey = (dataset: ChatDataset, day: string) => `${KEY_PREFIXES[dataset]}:limited:${day}`;
 
-/** 새 기록의 id. 시각이 앞에 있어서 글자순으로 늘어놓으면 시간순이 된다. */
-export function newLogId(at: number): string {
-  return `${at.toString(36)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+/** id 뒤쪽에 들어가는 표시(대화, 방문자) 하나와 임의의 글자의 길이 (36진수 글자 수) */
+const TAG_LENGTH = 6;
+const RANDOM_LENGTH = 4;
+/** 표시 하나가 가질 수 있는 값의 수 (36의 6제곱, 약 21억) */
+const TAG_SPACE = 36 ** TAG_LENGTH;
+
+/**
+ * 새 기록의 id: `<시각을 36진수로>-<대화 표시 6자><방문자 표시 6자><임의의 글자 4자>`.
+ * 시각이 앞에 있어서 글자순으로 늘어놓으면 시간순이 된다.
+ *
+ * 대화 표시는 같은 방문자의 같은 대화면 같은 값이고, 방문자 표시는 같은 방문자면 같은 값이다.
+ * 그래서 관리자 화면은 날짜의 id들만 읽어도 (HKEYS. 질문과 답변은 읽지 않는다) 그날의 질문 수, 대화 수, 방문자 수를 함께 센다
+ * (logTagsOf, `src/lib/chatAdmin.ts`). 이 수들을 따로 세어 두면 질문마다 Redis 명령이 더 든다.
+ * 대화 id가 없는 요청(위젯을 거치지 않음)은 한 건이 대화 하나이므로, 건마다 다른 대화 표시를 받는다.
+ * 표시는 값을 약 21억 가지로 줄인 것이다. 같은 날 서로 다른 둘이 겹칠 일은 없다고 봐도 된다 (500개 가운데 겹칠 확률이 0.006%쯤).
+ * @param visitor 방문자 해시 (store.ts의 visitorId)
+ * @param conversation 위젯이 대화마다 만드는 값. 없으면 빈 문자열
+ */
+export function newLogId(at: number, visitor: string, conversation: string): string {
+  const random = Math.random().toString(36).slice(2, 2 + RANDOM_LENGTH).padEnd(RANDOM_LENGTH, '0');
+  const conversationTag = tagOf(conversation ? `${visitor}/${conversation}` : `single/${at}/${Math.random()}`);
+  return `${at.toString(36)}-${conversationTag}${tagOf(visitor)}${random}`;
+}
+
+/** 글을 36진수 6자로 줄인다 (FNV-1a). 비밀을 지키는 용도가 아니라 같은 대화, 같은 방문자를 알아보는 표시다 */
+function tagOf(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return ((hash >>> 0) % TAG_SPACE).toString(36).padStart(TAG_LENGTH, '0');
+}
+
+/**
+ * 기록 id에서 대화 표시와 방문자 표시를 읽는다. 표시를 넣기 전의 id(2026-12 초까지. 뒤쪽이 더 짧다)면 null이다.
+ * 그런 기록은 보관 기간이 지나면 모두 사라진다.
+ */
+export function logTagsOf(id: string): { conversation: string; visitor: string } | null {
+  const tail = id.slice(id.indexOf('-') + 1);
+  if (tail.length !== TAG_LENGTH * 2 + RANDOM_LENGTH) return null;
+  return { conversation: tail.slice(0, TAG_LENGTH), visitor: tail.slice(TAG_LENGTH, TAG_LENGTH * 2) };
 }
 
 /** 기록 한 건을 남긴다. 저장소가 없거나 실패하면 조용히 넘어간다. */
@@ -145,18 +180,6 @@ export async function writeChatLog(entry: ChatLogEntry): Promise<void> {
     await withTimeout(setHashFieldWithExpiry(redis, key, entry.id, stored, RETENTION_SECONDS), WRITE_TIMEOUT_MS);
   } catch (error) {
     console.warn('[chatbot] failed to write the chat log:', error);
-  }
-}
-
-/** 한도에 걸려 거절한 요청을 한 번 센다. 내용은 남기지 않는다. */
-export async function countLimited(scope: RateLimitScope, at: number): Promise<void> {
-  const redis = getRedis();
-  if (!redis) return;
-  try {
-    const key = limitedKey(CURRENT_DATASET, logDay(at));
-    await withTimeout(redis.pipeline().hincrby(key, scope, 1).expire(key, RETENTION_SECONDS).exec(), WRITE_TIMEOUT_MS);
-  } catch (error) {
-    console.warn('[chatbot] failed to count a rate-limited request:', error);
   }
 }
 

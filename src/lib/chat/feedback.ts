@@ -31,7 +31,7 @@ const WRITE_TIMEOUT_MS = 3000;
 
 const FEEDBACK_WINDOW_MS = FEEDBACK_WINDOW_HOURS * 60 * 60 * 1000;
 
-/** 표의 형식: `<기록 id>.<서명 24자>`. 기록 id는 log.ts의 newLogId가 만든다 (`<시각을 36진수로>-<임의의 글자>`) */
+/** 표의 형식: `<기록 id>.<서명 24자>`. 기록 id는 log.ts의 newLogId가 만든다 (`<시각을 36진수로>-<대화 표시, 방문자 표시, 임의의 글자>`) */
 const TOKEN = /^([a-z0-9]{1,16})-([a-z0-9]{1,16})\.([0-9a-f]{24})$/;
 
 /** 기록 id의 서명 (16진수 24자). 서버만 아는 값이 없으면 null */

@@ -11,11 +11,17 @@ import { matchesConfirmText } from '@/lib/viewAdminShared';
  * 큰 일(전체 초기화, 하루치 삭제 등)은 확인 문구를 직접 입력해야 실행 버튼이 켜진다. 같은 문구를 서버에서도 다시 확인한다.
  */
 
-const BUTTON = 'px-2.5 py-1 rounded-md border text-[14px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+const BUTTON = 'px-2.5 py-1 rounded-md border text-[14px] md:text-[15px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 export const BUTTON_PLAIN = `${BUTTON} border-gray-300 text-gray-700 hover:bg-gray-100`;
 export const BUTTON_PRIMARY = `${BUTTON} border-interactive-primary bg-interactive-primary text-white hover:opacity-90`;
 export const BUTTON_DANGER = `${BUTTON} border-red-300 text-red-700 hover:bg-red-50`;
 export const BUTTON_DANGER_SOLID = `${BUTTON} border-red-600 bg-red-600 text-white hover:bg-red-700`;
+
+/** 작은 버튼. 목록의 행이나 설명 줄 안에 두는 것이라 위의 버튼보다 낮다 (22px). 대화 목록의 "추출", "삭제"와 검토 창의 "검토 삭제"가 쓴다 */
+const BUTTON_SMALL =
+  'px-2 py-0.5 rounded-md border text-[13px] md:text-[14px] leading-4 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+export const BUTTON_SMALL_PLAIN = `${BUTTON_SMALL} border-gray-300 text-gray-700 hover:bg-gray-100`;
+export const BUTTON_SMALL_DANGER = `${BUTTON_SMALL} border-red-300 text-red-700 hover:bg-red-50`;
 
 interface ConfirmDialogProps {
   title: string;
@@ -65,7 +71,7 @@ export function ConfirmDialog({
       }}
     >
       <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md bg-white rounded-xl shadow-xl p-5 text-[15px]">
-        <h2 className="text-[19px] font-medium mb-3">{title}</h2>
+        <h2 className="text-[17px] font-medium mb-3 md:text-[19px]">{title}</h2>
         <div className="leading-relaxed">{children}</div>
         <form
           className="mt-4"

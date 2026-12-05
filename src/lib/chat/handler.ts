@@ -9,7 +9,7 @@ import {
 } from './contract';
 import { issueAnswerToken, saveFeedback } from './feedback';
 import { answerOnly, readFollowUps, splitFollowUps, withFollowUps } from './followUps';
-import { countLimited, newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
+import { newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
 import { visitorId } from './store';
@@ -79,7 +79,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
       }
     : {};
   if (!limit.allowed) {
-    keepAlive(countLimited(limit.scope, at));
+    // 거절한 요청은 기록에 남기지 않는다 (log.ts의 "무엇을 남기나").
     return errorResponse(429, 'rate_limited', 'Too many requests.', {
       'Retry-After': String(limit.retryAfterSeconds),
       ...usageHeaders,
@@ -92,7 +92,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   const alreadyRaised = messages.flatMap((message) => (message.role === 'user' ? [message.content] : message.followUps ?? []));
 
   /** 이 질문의 기록 id. 답변 응답에 실어 보내는 표(평가용)도 이 값으로 만든다. */
-  const id = newLogId(at);
+  const id = newLogId(at, visitor, conversation);
 
   /** 이 질문의 기록을 남긴다. 어떻게 끝났는지에 따라 달라지는 부분만 받는다. */
   const log = (result: Pick<ChatLogEntry, 'status' | 'answer' | 'firstMs' | 'upstream'>) =>

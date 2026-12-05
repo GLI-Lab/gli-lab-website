@@ -6,10 +6,9 @@
 
 import type { ChatRating } from '@/lib/chat/contract';
 import type { ChatLogEntry, ChatLogStatus } from '@/lib/chat/log';
-import type { RateLimitScope } from '@/lib/chat/rateLimit';
 import type { ChatDataset } from '@/lib/chat/store';
 
-export type { ChatDataset, ChatLogEntry, ChatLogStatus, ChatRating, RateLimitScope };
+export type { ChatDataset, ChatLogEntry, ChatLogStatus, ChatRating };
 
 /** 주소의 ?data= 값으로도 쓴다 */
 export const CHAT_DATASETS: readonly ChatDataset[] = ['production', 'development'];
@@ -30,6 +29,26 @@ export function isLogEntryId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9]{1,16}-[a-z0-9]{1,16}$/.test(value);
 }
 
+/**
+ * 기록이 속한 대화를 가리키는 값. 대화 id는 위젯이 만든 값이라, 방문자까지 같아야 같은 대화로 본다.
+ * id가 없는 요청(위젯을 거치지 않음)은 한 건이 대화 하나다.
+ */
+export const conversationKeyOf = (entry: ChatLogEntry) =>
+  entry.conversation ? `${entry.visitor}/${entry.conversation}` : `single/${entry.id}`;
+
+export const DATASET_LABEL: Record<ChatDataset, string> = { production: '운영', development: '개발용' };
+
+/** 답변이 정상으로 끝나지 않은 경우의 이름 */
+export const STATUS_LABEL: Record<Exclude<ChatLogStatus, 'ok'>, string> = {
+  empty: '빈 답변',
+  stopped: '중단됨',
+  timeout: '시간 초과',
+  upstream_error: '모델 호출 실패',
+};
+
+/** 방문자가 남긴 평가의 이름. 위젯의 버튼("도움이 됐어요", "도움이 안 됐어요")을 줄여 쓴다 */
+export const RATING_LABEL: Record<ChatRating, string> = { up: '도움됨', down: '도움 안 됨' };
+
 /** 전체 기록을 지우려면 확인 창에 이 문구를 직접 입력해야 한다. 하루치를 지울 때는 그 날짜를 입력한다 */
 export const DELETE_ALL_CONFIRM_TEXT = '전체 삭제';
 
@@ -41,8 +60,10 @@ export interface ChatAdminDay {
   day: string;
   /** 기록으로 남아 있는 질문 수. 기록을 지우면 줄어든다 */
   questions: number;
-  /** 한도에 걸려 거절한 요청 수 (걸린 한도별) */
-  limited: Record<RateLimitScope, number>;
+  /** 그 질문들이 속한 대화 수. 화면의 대화 목록과 같은 기준으로 센다 (conversationKeyOf) */
+  conversations: number;
+  /** 그 질문들을 보낸 방문자 수 (IP 기준) */
+  visitors: number;
 }
 
 export interface ChatAdminData {
