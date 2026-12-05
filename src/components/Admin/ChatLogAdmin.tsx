@@ -10,6 +10,7 @@ import {
   deleteChatLogEntriesAction,
   exportChatLogsAction,
 } from '@/app/admin/chatbot/actions';
+import { ChatReviewDialog } from '@/components/Admin/ChatReviewDialog';
 import { BUTTON_DANGER, BUTTON_PLAIN, BUTTON_SMALL_DANGER, BUTTON_SMALL_PLAIN, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
 import { buildChatExport, exportNotice } from '@/lib/chatExport';
 import {
@@ -26,6 +27,7 @@ import {
   type ChatDataset,
   type ChatLogEntry,
   type ChatRating,
+  type ChatReviewScope,
 } from '@/lib/chatAdminShared';
 
 /**
@@ -66,6 +68,11 @@ import {
  *   - "대화 삭제" 옆: 그 대화 하나.
  * 날짜와 대화는 화면에 이미 있는 기록으로 브라우저가 만든다 (서버에 묻지 않는다). 형식은 셋이 같다 (`src/lib/chatExport.ts`).
  * 방문자 해시와 위치는 파일에 들어가지 않는다.
+ *
+ * "검토" 버튼은 파일을 내려받아 LLM에 직접 묻는 대신, 서버가 그 대화들을 모델에 보내 chat.yaml에 무엇을 넣으면 좋을지 받아 온다
+ * (`src/lib/chatReview.ts`). 둘이 있다: "전체 삭제" 옆은 남아 있는 기록 전부, "날짜 삭제" 옆은 지금 펼친 날짜.
+ * 누르면 검토 창(`ChatReviewDialog.tsx`)이 열리고, 저장된 검토가 있으면 그것부터 보여 준다. 창을 여는 것만으로는 모델을 부르지 않는다.
+ * 검토에 쓰는 모델과 추론 강도는 답변을 만드는 모델과 따로, 검토 창에서 고른다. 위쪽 "LLM 모델" 칸에는 그 기본값이 함께 적혀 있다.
  */
 
 /** 평가로 걸러 보기: 전체, 도움됨을 받은 답변만, 도움 안 됨을 받은 답변만 */
@@ -133,15 +140,15 @@ const COUNT_CELL = 'py-1.5 pl-1 pr-3 text-right tabular-nums whitespace-nowrap';
 const COUNT_COLUMN = 'w-[15%]';
 
 /**
- * 날짜 표와 질문·답변의 글자 크기: 15px, 좁은 화면(md 미만)에서는 14px.
+ * 날짜 표와 질문·답변의 글자 크기: 15px, 좁은 화면(md 미만)에서는 14px. 검토 창(`ChatReviewDialog.tsx`)의 본문도 같다.
  *
- * 이 화면과 공용 버튼(`ConfirmDialog.tsx`)이 쓰는 글자 크기 (넓은 화면 / 좁은 화면)
- *   15px / 14px     읽는 글과 누르는 것 (날짜 표, 질문·답변, 대화 머리줄, 모델 이름, 버튼 · 필터 · 입력창)
+ * 이 화면과 검토 창, 공용 버튼(`ConfirmDialog.tsx`)이 쓰는 글자 크기 (넓은 화면 / 좁은 화면)
+ *   15px / 14px     읽는 글과 누르는 것 (날짜 표, 질문·답변, 검토 본문, 대화 머리줄, 모델 이름, 버튼 · 필터 · 입력창 · 선택 상자)
  *   14px / 13px     덧붙이는 글 (시각, 부가 정보, 상태 칸의 이름과 작은 글, 목록 안의 작은 버튼)
- *   13px / 12px     상태 표시
+ *   13px / 12px     상태 표시, 코드 상자
  *   26px / 22px     화면 제목
- *   19px / 17px     단 제목(날짜, 고른 날짜)과 창 제목(확인 창)
- *   19px, 15px      상태 칸의 큰 숫자, 바깥 틀. 화면 폭과 상관없이 같다
+ *   19px / 17px     단 제목(날짜, 고른 날짜)과 창 제목(검토 창, 확인 창)
+ *   19px, 16px, 15px  상태 칸의 큰 숫자, 검토 창의 소제목, 바깥 틀. 화면 폭과 상관없이 같다
  * 글자 크기를 새로 적을 때도 이 짝을 따른다: `text-[14px] md:text-[15px]`, `text-[13px] md:text-[14px]`,
  * `text-[12px] md:text-[13px]`, `text-[17px] md:text-[19px]`.
  */
@@ -226,6 +233,8 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
   const [query, setQuery] = useState('');
   const [visitorFilter, setVisitorFilter] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  /** 검토 창을 열어 둔 범위. 닫혀 있으면 null */
+  const [reviewScope, setReviewScope] = useState<ChatReviewScope | null>(null);
   const [notice, setNotice] = useState<ChatAdminResult | null>(null);
   /** 기록 id → 답변을 펼쳤는지. 사용자가 질문을 눌러 바꾼 것만 들어 있고, 없는 기록은 기본 상태를 따른다. 검색어가 바뀌면 비운다 */
   const [answerToggles, setAnswerToggles] = useState<Record<string, boolean>>({});
@@ -430,7 +439,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
       {/*
         현재 상태: 오늘 사용량 · LLM 모델 · 남아 있는 기록. 칸마다 자주 바뀌는 값을 크게, 정해 둔 값(한도, 보관 기간)을 작게 적는다.
         칸은 넓은 화면에서 한 줄에 셋, 중간 폭에서 둘(셋째는 아래에 길게), 좁은 화면에서 세로로 쌓인다.
-        칸마다 세 줄이다 (이름 + 큰 글 + 작은 글 한 줄, LLM 모델은 이름 + 한 줄). 줄을 더하면 이 구역 전체가 그만큼 길어진다.
+        칸마다 세 줄이다 (이름 + 큰 글 + 작은 글 한 줄, LLM 모델은 이름 + 두 줄). 줄을 더하면 이 구역 전체가 그만큼 길어진다.
       */}
       <section aria-label="현재 상태" className="mb-8 border border-gray-200 rounded-lg">
         <dl className="grid sm:grid-cols-2 lg:grid-cols-3">
@@ -475,14 +484,26 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
             </dt>
             <dd className="text-[14px] md:text-[15px] leading-relaxed break-all">
               {settings.hasApiKey ? (
-                // 서버 주소는 OpenAI가 아닌 곳으로 바꿔 두었을 때만 적는다 (어느 서버를 부르는지 알 수 있게)
-                [
-                  settings.model,
-                  settings.host !== OPENAI_HOST && settings.host,
-                  settings.reasoningEffort && `추론 ${settings.reasoningEffort}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
+                <>
+                  <span className="block">
+                    <span className="text-gray-500">채팅:</span>{' '}
+                    {/* 서버 주소는 OpenAI가 아닌 곳으로 바꿔 두었을 때만 적는다 (어느 서버를 부르는지 알 수 있게) */}
+                    {[
+                      settings.model,
+                      settings.host !== OPENAI_HOST && settings.host,
+                      settings.reasoningEffort && `추론 ${settings.reasoningEffort}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  {/* 대화를 검토할 때 부르는 모델과 추론 강도의 기본값. 답변을 만드는 모델(위의 "채팅")과 따로 정하고, 검토 창에서 바꿔 고를 수 있다 */}
+                  <span className="block">
+                    <span className="text-gray-500">검토:</span>{' '}
+                    {[settings.reviewModel, settings.reviewReasoningEffort && `추론 ${settings.reviewReasoningEffort}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </>
               ) : (
                 'OPENAI_API_KEY가 없어 모든 질문에 "설정되지 않았습니다"라고 답합니다.'
               )}
@@ -515,6 +536,16 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
           <div className="flex items-center justify-between gap-3 mb-3">
             <h2 className="text-[17px] font-medium md:text-[19px]">날짜</h2>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={BUTTON_PLAIN}
+                disabled={daysWithData === 0}
+                onClick={() => setReviewScope({ type: 'all' })}
+                aria-label="전체 검토"
+                title="남아 있는 대화 기록 전부를 모델에 보내, chat.yaml에 무엇을 넣으면 좋을지 받아 봅니다. 저장된 검토가 있으면 그것부터 보여 줍니다."
+              >
+                검토
+              </button>
               <button
                 type="button"
                 className={BUTTON_PLAIN}
@@ -584,6 +615,16 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               {day === today && <span className="ml-2 text-[14px] md:text-[15px] font-normal text-gray-500">오늘</span>}
             </h2>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={BUTTON_PLAIN}
+                disabled={entries.length === 0}
+                onClick={() => setReviewScope({ type: 'day', day })}
+                aria-label="날짜 검토"
+                title="이 날짜의 대화를 모델에 보내, chat.yaml에 무엇을 넣으면 좋을지 받아 봅니다. 저장된 검토가 있으면 그것부터 보여 줍니다."
+              >
+                검토
+              </button>
               <button
                 type="button"
                 className={BUTTON_PLAIN}
@@ -680,7 +721,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               <button
                 type="button"
                 onClick={() => setAllConversationsOpen(!anyConversationOpen)}
-                // 안쪽 여백은 위의 추출 · 삭제 버튼(공용 BUTTON_PLAIN의 px-2.5 py-1)과 같게 둔다
+                // 안쪽 여백은 위의 검토 · 추출 · 삭제 버튼(공용 BUTTON_PLAIN의 px-2.5 py-1)과 같게 둔다
                 className="ml-auto rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[14px] md:text-[15px] text-gray-700 transition-colors hover:bg-gray-100"
               >
                 {anyConversationOpen ? '대화 모두 접기' : '대화 모두 펼치기'}
@@ -928,6 +969,20 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
           <p className="mt-2 text-gray-600">사용 한도를 세는 숫자는 그대로라서, 오늘 남은 한도는 늘어나지 않습니다.</p>
           {datasetWarning}
         </ConfirmDialog>
+      )}
+
+      {reviewScope && (
+        <ChatReviewDialog
+          // key: 범위가 바뀌면 창을 새로 띄운다 (창은 열릴 때 한 번만 저장된 검토를 읽는다)
+          key={reviewScope.type === 'day' ? reviewScope.day : 'all'}
+          dataset={dataset}
+          scope={reviewScope}
+          label={reviewScope.type === 'day' ? formatDay(reviewScope.day) : '남아 있는 기록 전부'}
+          questions={reviewScope.type === 'day' ? entries.length : totalQuestions}
+          models={settings.reviewModels}
+          defaultModel={settings.reviewModel}
+          onClose={() => setReviewScope(null)}
+        />
       )}
     </div>
   );

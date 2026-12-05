@@ -5,6 +5,7 @@ import { logDay, logKey, logTagsOf, type ChatLogEntry, type ChatLogStatus } from
 import { dailyTotalKey } from '@/lib/chat/rateLimit';
 import { getRedis, type ChatDataset } from '@/lib/chat/store';
 import { conversationKeyOf, type ChatAdminData, type ChatAdminDay, type ChatAdminResult, type ChatAdminSettings } from '@/lib/chatAdminShared';
+import { readChatReviewConfig, reviewFieldsOf, reviewKey } from '@/lib/chatReview';
 
 /**
  * 관리자 페이지(/admin/chatbot)가 쓰는 대화 기록 읽기·삭제. 서버 전용.
@@ -15,6 +16,8 @@ import { conversationKeyOf, type ChatAdminData, type ChatAdminDay, type ChatAdmi
  * 'development'면 로컬 개발 서버가 쌓는 기록(`chat-dev`)이다. 둘은 같은 Redis에 있어서, 어느 서버에서 실행하든 둘 다 다룰 수 있다.
  *
  * 방문자가 답변에 남긴 평가(`src/lib/chat/feedback.ts`)도 여기서 함께 읽고, 기록을 지울 때 함께 지운다.
+ * 저장해 둔 대화 검토(`src/lib/chatReview.ts`)는 하루치나 전체를 지울 때 함께 지운다. 검토 글이 그 대화들을 인용하기 때문이다.
+ * 기록 한 건이나 대화 하나를 지울 때는 검토를 그대로 둔다 (검토 창이 "검토한 뒤에 기록이 바뀌었다"고 알린다).
  *
  * 삭제는 되돌릴 수 없다. 기록(질문·답변)과 그 평가만 지우고, 사용 한도를 세는 숫자(`<prefix>:rl:…`)는 건드리지 않는다.
  * 그래서 기록을 지워도 그날의 남은 한도는 늘어나지 않는다.
@@ -183,8 +186,25 @@ function ratingsOf(entries: ChatLogEntry[], stored: unknown): Record<string, Cha
 }
 
 /**
- * 보관 기간 안의 기록 전부와 그 평가를 읽는다. 관리자 화면에서 기록 전부를 내보낼 때 쓴다
- * (날짜 표 위의 "추출". `src/lib/chatExport.ts`).
+ * 한 날짜의 기록과 그 평가를 읽는다. 그 날짜를 검토할 때 쓴다 (화면이 가진 기록을 받지 않고 서버가 다시 읽는다).
+ * Redis 명령 2개 (기록, 평가).
+ */
+export async function readChatLogDay(dataset: ChatDataset, day: string): Promise<AllChatLogs> {
+  const redis = getRedis();
+  if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
+  try {
+    const results = (await redis.pipeline().hgetall(logKey(dataset, day)).hgetall(feedbackKey(dataset, day)).exec()) as unknown[];
+    const entries = toEntries(results[0]);
+    return { ok: true, entries, ratings: ratingsOf(entries, results[1]) };
+  } catch (error) {
+    console.error(`Failed to read chat log day (${dataset}/${day}):`, error);
+    return { ok: false, message: '저장소 요청이 실패했습니다. 잠시 뒤에 다시 시도하세요.' };
+  }
+}
+
+/**
+ * 보관 기간 안의 기록 전부와 그 평가를 읽는다. 관리자 화면에서 기록 전부를 내보내거나 검토할 때 쓴다
+ * (날짜 표 위의 "추출"과 "검토". `src/lib/chatExport.ts`, `src/lib/chatReview.ts`).
  *
  * Redis 명령 수는 "(보관 일수 + 1) + 기록이 있는 날 수"다: 날짜마다 기록 하나, 그리고 기록이 있는 날짜의 평가 하나.
  * 바꾸면 src/components/Chat/README.md의 7)도 고친다.
@@ -220,6 +240,7 @@ export async function readAllChatLogs(dataset: ChatDataset): Promise<AllChatLogs
 /** 지금 접속한 서버의 챗봇 설정. API 키는 있는지만 알린다 */
 export function readChatAdminSettings(): ChatAdminSettings {
   const config = readChatServerConfig();
+  const review = readChatReviewConfig();
   let host = '';
   try {
     host = config ? new URL(config.baseUrl).host : '';
@@ -231,6 +252,9 @@ export function readChatAdminSettings(): ChatAdminSettings {
     model: config?.model ?? '',
     host,
     reasoningEffort: config?.reasoningEffort ?? null,
+    reviewModels: review?.models ?? [],
+    reviewModel: review?.model ?? '',
+    reviewReasoningEffort: review?.reasoningEffort ?? null,
     limits: { ...RATE_LIMITS },
     retentionDays: CHAT_LOG_RETENTION_DAYS,
   };
@@ -255,7 +279,10 @@ export async function deleteChatLogEntries(dataset: ChatDataset, day: string, id
   }
 }
 
-/** 한 날짜의 기록 전체와 그 평가를 지운다 */
+/**
+ * 한 날짜의 기록 전체와 그 평가를 지운다. 그 날짜의 대화를 인용했을 검토(그 날짜의 검토들, 전체 검토들)도 함께 지운다.
+ * Redis 명령 3개(기록 수 세기, 기록과 평가 지우기, 검토의 칸 이름 읽기). 지울 검토가 있으면 4개.
+ */
 export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promise<ChatAdminResult> {
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
@@ -264,8 +291,15 @@ export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promi
       .pipeline()
       .hlen(logKey(dataset, day))
       .del(logKey(dataset, day), feedbackKey(dataset, day))
+      .hkeys(reviewKey(dataset))
       .exec()) as unknown[];
     const removed = toCount(results[0]);
+
+    // 그 날짜의 검토들과 전체 검토들. 범위마다 검토가 여럿이라 칸 이름을 읽어야 지울 수 있다 (위의 HKEYS).
+    const names = Array.isArray(results[2]) ? results[2] : [];
+    const reviewFields = [...reviewFieldsOf(names, { type: 'day', day }), ...reviewFieldsOf(names, { type: 'all' })];
+    if (reviewFields.length > 0) await redis.hdel(reviewKey(dataset), ...reviewFields.map((item) => item.field));
+
     if (removed === 0 && toCount(results[1]) === 0) return { ok: true, message: '지울 기록이 없습니다.' };
     return { ok: true, message: `${day}의 기록 ${removed}건을 삭제했습니다.` };
   } catch (error) {
@@ -273,7 +307,7 @@ export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promi
   }
 }
 
-/** 남아 있는 기록과 그 평가를 모두 지운다 */
+/** 남아 있는 기록과 그 평가, 저장해 둔 검토를 모두 지운다 */
 export async function deleteAllChatLogs(dataset: ChatDataset): Promise<ChatAdminResult> {
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
@@ -284,7 +318,7 @@ export async function deleteAllChatLogs(dataset: ChatDataset): Promise<ChatAdmin
 
     const pipeline = redis.pipeline();
     for (const day of dayList) pipeline.hlen(logKey(dataset, day));
-    pipeline.del(...dayList.flatMap((day) => [logKey(dataset, day), feedbackKey(dataset, day)]));
+    pipeline.del(...dayList.flatMap((day) => [logKey(dataset, day), feedbackKey(dataset, day)]), reviewKey(dataset));
     const results = (await pipeline.exec()) as unknown[];
 
     const removed = results.slice(0, dayList.length).reduce<number>((sum, count) => sum + toCount(count), 0);
