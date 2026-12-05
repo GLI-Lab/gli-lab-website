@@ -58,7 +58,7 @@ export interface ChatAdminData {
   entries: ChatLogEntry[];
   /** 그 날짜의 기록에 방문자가 남긴 평가. 기록 id → 평가. 평가가 없는 기록은 들어 있지 않다 */
   ratings: Record<string, ChatRating>;
-  /** 사이트 전체 하루 한도에서 지금까지 쓴 건수. 거절된 요청도 포함한다 (UTC 날짜 기준이라 오전 9시에 0이 된다) */
+  /** 사이트 전체 하루 한도에서 오늘 지금까지 쓴 건수. 거절된 요청도 포함한다 (한국 날짜 기준이라 0시에 0이 된다) */
   usedToday: number;
 }
 

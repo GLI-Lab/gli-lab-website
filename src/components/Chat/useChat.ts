@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { ChatRating, ChatRole, ChatUsage } from '@/lib/chat/contract';
+import { koreaDay, type ChatRating, type ChatRole, type ChatUsage } from '@/lib/chat/contract';
 import { buildRequestMessages, ChatApiError, newConversationId, sendFeedback, streamChat, type ChatFailure } from './chatApi';
 
 /**
@@ -85,16 +85,14 @@ function loadChat(now: number): SavedChat | null {
       // id는 다시 매긴다. 목록에서 겹치지 않기만 하면 된다.
       .map((message, index) => ({ ...message, id: index + 1 }));
 
-    // 사용량은 UTC 날짜가 바뀌면 서버에서 새로 센다. 어제 적어 둔 값은 버린다 (다음 응답에서 새 값을 받는다).
-    const sameDay = typeof saved.savedAt === 'number' && utcDay(saved.savedAt) === utcDay(now);
+    // 사용량은 한국 날짜가 바뀌면(한국 시간 0시) 서버에서 새로 센다. 어제 적어 둔 값은 버린다 (다음 응답에서 새 값을 받는다).
+    const sameDay = typeof saved.savedAt === 'number' && koreaDay(saved.savedAt) === koreaDay(now);
     const usage = sameDay && isUsage(saved.usage) ? saved.usage : null;
     return { messages, conversation: typeof saved.conversation === 'string' ? saved.conversation : '', usage, savedAt: now };
   } catch {
     return null;
   }
 }
-
-const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 function isUsage(value: unknown): value is ChatUsage {
   const usage = value as Partial<ChatUsage> | null;

@@ -328,7 +328,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               <span className="block text-[13px] text-gray-500">
                 {limitReached
                   ? '하루 한도에 닿아, 지금은 모든 방문자의 질문이 거절됩니다.'
-                  : '거절된 요청도 포함합니다. 오전 9시에 0이 됩니다.'}
+                  : '거절된 요청도 포함합니다. 0시에 0이 됩니다.'}
               </span>
             </dd>
           </div>

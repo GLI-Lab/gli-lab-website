@@ -106,6 +106,18 @@ export interface ChatMessage {
   followUps?: string[];
 }
 
+const KOREA_OFFSET_MS = 9 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 시각이 속한 한국 날짜 ("2026-11-30"). 챗봇의 "하루"는 한국 시간 0시에 바뀐다 (한국은 서머타임이 없어 UTC+9로 고정).
+ * 하루 사용 한도(`rateLimit.ts`), 대화 기록의 날짜(`log.ts`), 위젯이 적어 둔 사용량을 버리는 때(`useChat.ts`)가 모두 이 날짜를 쓴다.
+ */
+export const koreaDay = (at: number) => new Date(at + KOREA_OFFSET_MS).toISOString().slice(0, 10);
+
+/** 한국 시간으로 다음 날 0시가 되는 시각 (ms) */
+export const nextKoreaDayAt = (at: number) => (Math.floor((at + KOREA_OFFSET_MS) / DAY_MS) + 1) * DAY_MS - KOREA_OFFSET_MS;
+
 /** 서버가 대화 기록(질문과 답변)을 보관하는 날 수. 지나면 자동으로 지워진다 (`log.ts`). */
 export const CHAT_LOG_RETENTION_DAYS = 30;
 
