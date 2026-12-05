@@ -38,7 +38,7 @@ export const conversationKeyOf = (entry: ChatLogEntry) =>
 
 export const DATASET_LABEL: Record<ChatDataset, string> = { production: '운영', development: '개발용' };
 
-/** 답변이 정상으로 끝나지 않은 경우의 이름 */
+/** 답변이 정상으로 끝나지 않은 경우의 이름. 화면의 표시와 내보낸 파일이 같은 말을 쓴다 */
 export const STATUS_LABEL: Record<Exclude<ChatLogStatus, 'ok'>, string> = {
   empty: '빈 답변',
   stopped: '중단됨',
@@ -95,3 +95,6 @@ export interface ChatAdminSettings {
 }
 
 export type ChatAdminResult = { ok: true; message: string } | { ok: false; message: string };
+
+/** 남아 있는 기록 전부를 내보낸 결과 (날짜 표 위의 "추출"). 성공하면 브라우저가 text를 filename이라는 파일로 내려받는다 (`src/lib/chatExport.ts`) */
+export type ChatExportResult = { ok: true; message: string; filename: string; text: string } | { ok: false; message: string };

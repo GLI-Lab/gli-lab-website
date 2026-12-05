@@ -166,6 +166,11 @@ export async function readChatAdminData(dataset: ChatDataset, requestedDay: stri
   }
 }
 
+/** 기록 여러 건과 그 평가. 읽지 못했으면 이유를 돌려준다 */
+export type AllChatLogs =
+  | { ok: true; entries: ChatLogEntry[]; ratings: Record<string, ChatRating> }
+  | { ok: false; message: string };
+
 /** 평가 가운데 남아 있는 기록의 것만 고른다 (기록이 먼저 지워진 평가는 붙일 곳이 없다) */
 function ratingsOf(entries: ChatLogEntry[], stored: unknown): Record<string, ChatRating> {
   const ofDay = (stored ?? {}) as Record<string, unknown>;
@@ -175,6 +180,41 @@ function ratingsOf(entries: ChatLogEntry[], stored: unknown): Record<string, Cha
     if (rating === 'up' || rating === 'down') ratings[entry.id] = rating;
   }
   return ratings;
+}
+
+/**
+ * 보관 기간 안의 기록 전부와 그 평가를 읽는다. 관리자 화면에서 기록 전부를 내보낼 때 쓴다
+ * (날짜 표 위의 "추출". `src/lib/chatExport.ts`).
+ *
+ * Redis 명령 수는 "(보관 일수 + 1) + 기록이 있는 날 수"다: 날짜마다 기록 하나, 그리고 기록이 있는 날짜의 평가 하나.
+ * 바꾸면 src/components/Chat/README.md의 7)도 고친다.
+ */
+export async function readAllChatLogs(dataset: ChatDataset): Promise<AllChatLogs> {
+  const redis = getRedis();
+  if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
+
+  const dayList = recentLogDays(Date.now());
+  try {
+    const logs = redis.pipeline();
+    for (const day of dayList) logs.hgetall(logKey(dataset, day));
+    const stored = (await logs.exec()) as unknown[];
+    const withRecords = dayList
+      .map((day, index) => ({ day, entries: toEntries(stored[index]) }))
+      .filter((item) => item.entries.length > 0);
+
+    const ratings: Record<string, ChatRating> = {};
+    if (withRecords.length > 0) {
+      const feedback = redis.pipeline();
+      for (const { day } of withRecords) feedback.hgetall(feedbackKey(dataset, day));
+      const storedRatings = (await feedback.exec()) as unknown[];
+      withRecords.forEach(({ entries }, index) => Object.assign(ratings, ratingsOf(entries, storedRatings[index])));
+    }
+
+    return { ok: true, entries: withRecords.flatMap((item) => item.entries), ratings };
+  } catch (error) {
+    console.error(`Failed to read all chat logs (${dataset}):`, error);
+    return { ok: false, message: '저장소 요청이 실패했습니다. 잠시 뒤에 다시 시도하세요.' };
+  }
 }
 
 /** 지금 접속한 서버의 챗봇 설정. API 키는 있는지만 알린다 */

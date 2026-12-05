@@ -8,8 +8,10 @@ import {
   deleteAllChatLogsAction,
   deleteChatLogDayAction,
   deleteChatLogEntriesAction,
+  exportChatLogsAction,
 } from '@/app/admin/chatbot/actions';
-import { BUTTON_DANGER, BUTTON_SMALL_DANGER, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
+import { BUTTON_DANGER, BUTTON_PLAIN, BUTTON_SMALL_DANGER, BUTTON_SMALL_PLAIN, ConfirmDialog } from '@/components/Admin/ConfirmDialog';
+import { buildChatExport, exportNotice } from '@/lib/chatExport';
 import {
   CHAT_DATASETS,
   conversationKeyOf,
@@ -28,7 +30,7 @@ import {
 
 /**
  * 관리자 챗봇 화면의 본문 (/admin/chatbot). 날짜를 골라 그날의 질문과 답변을 대화 단위로 읽고, 지운다.
- * 데이터는 page(서버)가 넘겨 주고, 지우는 일은 서버 액션(`app/admin/chatbot/actions.ts`)이 한다.
+ * 데이터는 page(서버)가 넘겨 주고, 지우는 일과 내보내는 일은 서버 액션(`app/admin/chatbot/actions.ts`)이 한다.
  * 액션이 성공하면 page가 다시 그려져 새 목록이 props로 들어온다.
  *
  * 운영 기록과 개발용 기록 중 하나를 골라 본다 (주소의 ?data=). 날짜도 주소에 있다 (?day=). 삭제는 지금 고른 쪽에만 적용된다.
@@ -57,6 +59,13 @@ import {
  * 걸러 보기(평가, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
  * 평가를 받은 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
  * 실패한 답변만 걸러 보는 버튼은 없다. 실패는 질문 옆의 빨간 표시와 날짜 아래 줄의 건수로 알린다.
+ *
+ * "추출" 버튼은 기록을 파일 하나(.md)로 내려받는다. LLM에 넣어 답변을 검토받는 데 쓴다. 삭제 버튼마다 옆에 하나씩, 셋이 있다.
+ *   - "전체 삭제" 옆: 남아 있는 기록 전부 (지금 고른 데이터의 모든 날짜). 서버가 기록을 읽어 파일의 내용을 만든다.
+ *   - "날짜 삭제" 옆: 지금 펼친 날짜. 걸러 보는 조건과 상관없이 그날 기록이 모두 들어간다.
+ *   - "대화 삭제" 옆: 그 대화 하나.
+ * 날짜와 대화는 화면에 이미 있는 기록으로 브라우저가 만든다 (서버에 묻지 않는다). 형식은 셋이 같다 (`src/lib/chatExport.ts`).
+ * 방문자 해시와 위치는 파일에 들어가지 않는다.
  */
 
 /** 평가로 걸러 보기: 전체, 도움됨을 받은 답변만, 도움 안 됨을 받은 답변만 */
@@ -80,6 +89,9 @@ interface Conversation {
   entries: ChatLogEntry[];
 }
 
+/** 대화 목록 안의 추출 버튼. 옆의 삭제 버튼과 크기가 같다 */
+const LIST_EXPORT_BUTTON = BUTTON_SMALL_PLAIN;
+
 /** 대화 목록 안의 삭제 버튼. 목록을 촘촘하게 보이려고 공용 버튼(BUTTON_DANGER)보다 작게 둔다 */
 const LIST_DELETE_BUTTON = BUTTON_SMALL_DANGER;
 
@@ -94,6 +106,19 @@ const RATING_FILTERS: { value: ChatRating; label: string; Icon: typeof IoThumbsU
   { value: 'up', label: `${RATING_LABEL.up}만 보기`, Icon: IoThumbsUp },
   { value: 'down', label: `${RATING_LABEL.down}만 보기`, Icon: IoThumbsDown },
 ];
+
+/** 글을 파일로 내려받는다 (브라우저의 내려받기 폴더에 저장된다) */
+function downloadText(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // 내려받기가 시작된 뒤에 치운다
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /**
  * 날짜 표의 숫자 칸(질문, 대화, 방문). "방문"은 그날의 방문자 수다.
@@ -305,6 +330,29 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
     });
   };
 
+  /** 남아 있는 기록 전부를 파일로 내려받는다. 글은 서버가 만들어 돌려준다. 기록을 읽기만 하므로 화면은 그대로다 */
+  const exportAll = () => {
+    startTransition(async () => {
+      try {
+        const result = await exportChatLogsAction(dataset);
+        if (result.ok) downloadText(result.filename, result.text);
+        setNotice({ ok: result.ok, message: result.message });
+      } catch {
+        setNotice({ ok: false, message: '요청이 거부되었거나 실패했습니다. 페이지를 새로 고쳐 다시 로그인한 뒤 시도하세요.' });
+      }
+    });
+  };
+
+  /**
+   * 화면에 이미 있는 기록(지금 펼친 날짜, 또는 그 가운데 대화 하나)을 파일로 내려받는다.
+   * 서버에 묻지 않으므로 Redis 명령이 들지 않는다
+   */
+  const exportShown = (list: ChatLogEntry[]) => {
+    const file = buildChatExport(dataset, list, ratings, Date.now());
+    downloadText(file.filename, file.text);
+    setNotice({ ok: true, message: exportNotice(file) });
+  };
+
   const hrefFor = (nextDataset: ChatDataset, nextDay?: string) =>
     `/admin/chatbot/?data=${nextDataset}${nextDay ? `&day=${nextDay}` : ''}`;
 
@@ -469,6 +517,16 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                className={BUTTON_PLAIN}
+                disabled={isPending || daysWithData === 0}
+                onClick={exportAll}
+                aria-label="전체 추출"
+                title="남아 있는 대화 기록을 모두 파일 하나(.md)로 내려받습니다. LLM에 넣어 검토받기 좋은 형식입니다."
+              >
+                추출
+              </button>
+              <button
+                type="button"
                 className={BUTTON_DANGER}
                 disabled={isPending || daysWithData === 0}
                 onClick={() => setDialog({ type: 'all' })}
@@ -526,6 +584,16 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               {day === today && <span className="ml-2 text-[14px] md:text-[15px] font-normal text-gray-500">오늘</span>}
             </h2>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={BUTTON_PLAIN}
+                disabled={entries.length === 0}
+                onClick={() => exportShown(entries)}
+                aria-label="날짜 추출"
+                title="이 날짜의 대화 기록을 모두 파일 하나(.md)로 내려받습니다. 걸러 보는 조건과 상관없이 그날 기록이 모두 들어갑니다."
+              >
+                추출
+              </button>
               <button
                 type="button"
                 className={BUTTON_DANGER}
@@ -612,7 +680,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               <button
                 type="button"
                 onClick={() => setAllConversationsOpen(!anyConversationOpen)}
-                // 안쪽 여백은 위의 삭제 버튼(공용 BUTTON_DANGER의 px-2.5 py-1)과 같게 둔다
+                // 안쪽 여백은 위의 추출 · 삭제 버튼(공용 BUTTON_PLAIN의 px-2.5 py-1)과 같게 둔다
                 className="ml-auto rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[14px] md:text-[15px] text-gray-700 transition-colors hover:bg-gray-100"
               >
                 {anyConversationOpen ? '대화 모두 접기' : '대화 모두 펼치기'}
@@ -680,6 +748,15 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                             {place}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          className={LIST_EXPORT_BUTTON}
+                          onClick={() => exportShown(conversation.entries)}
+                          aria-label="대화 추출"
+                          title="이 대화를 파일(.md)로 내려받습니다."
+                        >
+                          추출
+                        </button>
                         <button
                           type="button"
                           className={LIST_DELETE_BUTTON}
