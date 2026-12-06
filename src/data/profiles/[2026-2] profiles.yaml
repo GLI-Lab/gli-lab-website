@@ -178,7 +178,7 @@
   role: {type: ims, title: Undergraduate Student (4학년 2학기)}
   name: {en: Donghyun Lee, ko: 이동현}
   education: {bs: "Computer Science & Engineering, Konkuk University", ms: null, phd: null}
-  interests: [Graph ML/DL, Knowledge Graph Foundation ModelLLM-based Recommender Systems]
+  interests: [Graph ML/DL, Knowledge Graph Foundation Model, LLM-based Recommender Systems]
   contacts: {emails: ["donghyunlee01@gmail.com"], homepage: null, github: ["DunkelH"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
