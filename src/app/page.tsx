@@ -1,8 +1,8 @@
 // import Image from "next/image";
+import { Fragment } from 'react';
 import Link from 'next/link';
 
 import { MainCover } from "@/components/Covers";
-import { FaCheck } from "react-icons/fa";
 import { NewsList } from "@/components/Board/NewsList";
 import { SeminarList } from "@/components/Board/SeminarList";
 import { GalleryGrid, getGalleryItems } from "@/components/Gallery";
@@ -11,6 +11,58 @@ import { buildPublicationPreviews } from "@/components/Publication/publicationPr
 import { buildProjectPreviews } from "@/components/Research/projectPreview";
 import NewsPopup from "@/components/NewsPopup";
 import { getNewsMarkupAlerts } from "@/lib/newsPaper";
+
+/**
+ * 메인 페이지 "Explore Our Research Topics"에 보여 주는 연구 주제의 두 묶음: 방법론(Approaches) 셋과 응용(Applications) 넷.
+ * 이름과 묶는 방식은 Topics 페이지(src/app/research/topics/page.tsx)와 같다. 그 페이지의 주제를 바꾸면 여기도 맞춘다.
+ * 항목마다 영문 이름과 핵심 낱말만 적는다. 한글 풀이(그래프 표현학습 등)와 풀어 쓴 설명은 Topics 페이지에 있다 (목록 아래의 Read More).
+ * 낱말은 Topics 페이지의 항목에서 가져온다. 자연스러운 우리말 이름이 있는 것만 한글로 쓰고, 없는 것은 억지로 옮기지 않고 Topics의 영어 표현 그대로 쓴다.
+ * highlighted에 적은 낱말은 굵은 글씨와 초록 밑줄로 눈에 띄게 한다. Topics 페이지에서 표시한 항목(최근에 더한 주제와 중심 주제)과 같은 것을 고른다.
+ * Topics 페이지는 같은 항목에 노란 표시(.highlight)를 쓴다. 여기는 좁은 카드에 낱말이 몰려 있어 노란 칸이 많으면 어수선해서 밑줄로 바꿨다.
+ */
+const RESEARCH_TOPIC_GROUPS: { name: string; topics: { name: string; keywords: string[]; highlighted?: string[] }[] }[] = [
+    {
+        name: "Approaches",
+        topics: [
+            {
+                name: "Graph Intelligence",
+                keywords: ["그래프 신경망", "지식그래프 완성·구축", "동적 그래프", "그래프 파운데이션 모델", "Prior-Fitted Networks (PFN)", "Temporal/Hyper-relational KGs"],
+                highlighted: ["동적 그래프", "그래프 파운데이션 모델", "Prior-Fitted Networks (PFN)"],
+            },
+            {
+                name: "Language Intelligence",
+                keywords: ["LLM 에이전트의 지식 통합·추론", "뉴로심볼릭 추론", "Logic Rules", "Consistency", "지식·LLM 증류", "Self-Evolving and On-Policy Distillation"],
+                highlighted: ["뉴로심볼릭 추론", "Self-Evolving and On-Policy Distillation"],
+            },
+            {
+                name: "Graph-Language Fusion",
+                keywords: ["텍스트-그래프 변환", "GraphRAG, Agentic RAG", "Graph-Driven Agents", "지식 기반 응답 생성", "LLM 에이전트", "NL-to-Graph Query"],
+                highlighted: ["GraphRAG, Agentic RAG"],
+            },
+        ],
+    },
+    {
+        name: "Applications",
+        topics: [
+            { name: "Graph-Centric AI", keywords: ["노드·그래프 분류", "링크 예측", "Graph Generation", "지식그래프 완성"], highlighted: ["링크 예측"] },
+            {
+                name: "Language-Centric AI",
+                keywords: ["질의응답", "정보 검색/추출", "지식그래프 질의응답", "문서 분석", "지식·LLM 증류 및 응용"],
+                highlighted: ["지식그래프 질의응답"],
+            },
+            {
+                name: "Recommender Systems",
+                keywords: ["생성형·LLM 기반 추천", "지식기반/설명가능한 추천", "멀티모달/대화형 추천"],
+                highlighted: ["생성형·LLM 기반 추천"],
+            },
+            {
+                name: "Anomaly Detection",
+                keywords: ["네트워크/그래프 이상탐지", "사용자 행동 모델링", "멀티모달 이상탐지", "가짜뉴스 탐지"],
+                highlighted: ["네트워크/그래프 이상탐지", "가짜뉴스 탐지"],
+            },
+        ],
+    },
+];
 
 export default async function Page() {
     const [newsItems, profileLinks, seminars, galleryItems, papers, patents, projects] = await Promise.all([
@@ -70,13 +122,13 @@ export default async function Page() {
                     <p className="text-[16px] md:text-[18px] font-normal text-gray-800 leading-relaxed tracking-normal">
                         <span className="underline underline-offset-4"><span className="highlight">그래프</span>는 다출처 실세계 데이터(real-world data) 속 엔티티 간의 관계, 규칙, 제약사항 등을 명확하게 구조화하고 잠재적 지식을 탐색</span>할 수 있습니다. 
                         <br />
-                        <span className="underline underline-offset-4"><span className="highlight">텍스트</span>는 인간의 방대한 지식과 정보를 담고 있으며, 이로부터 맥락, 의도, 뉘앙스 등 인간 언어 고유의 통찰(human language insight)을 추출·분석</span>할 수 있어야 합니다.
+                        <span className="underline underline-offset-4"><span className="highlight">텍스트</span>는 인간의 방대한 지식과 정보를 담고 있으며, 이로부터 맥락, 의도, 뉘앙스 등 인간 언어 고유의 통찰(human language insight)을 추출·분석</span>할 수 있습니다.
                         <br />
                         이미 글로벌 빅테크 기업들은 자사의 핵심 사업 분야인 검색/추천/개인화/추론/탐지 서비스 고도화를 위해 그래프와 텍스트 데이터를 유기적으로 융합하여 활용하고 있습니다.
                     </p>
                     <p className="text-[16px] md:text-[18px] font-normal text-gray-800 leading-relaxed tracking-normal">
-                        이에 본 연구실에서는 자연어처리, 컴퓨터비전, 이상탐지 등 전통적인 딥러닝 모델이 가지는 한계점을 극복하고자 합니다. 
-                        그래프 지능(Graph Intelligence)를 통해 실세계 데이터의 구조와 관계를 체계적으로 포착하고, 
+                        이에 본 연구실에서는 자연어처리, 컴퓨터비전, 이상탐지 등 분야의 전통적인 딥러닝 모델이 가지는 한계점을 극복하고자 합니다. 
+                        그래프 지능(Graph Intelligence)을 통해 실세계 데이터의 구조와 관계를 체계적으로 포착하고, 
                         언어 지능(Language Intelligence)을 통해 인간의 의미 해석과 맥락 이해를 결합함으로써, <span className="underline underline-offset-4">기존 딥러닝 방법론에 Graph-Language Intelligence를 융합하여, 
                         지식 중심의 추론 가능한 Knowledge-driven AI를 구현</span>하기 위한 그래프 기반 딥러닝의 원천기술을 다방면으로 연구개발하는 것을 목표로 합니다.
                     </p>
@@ -128,63 +180,42 @@ export default async function Page() {
                         </a>
                     </div>
 
-                    <ul className="break-keep list-none list-inside space-y-5 md:space-y-6 text-left text-[16px] md:text-[18px] font-normal text-gray-800 leading-[1.8] tracking-normal">
-                        <li className="space-y-2 leading-snug">
-                            <div className="space-y-1">
-                                <div className="flex space-x-2">
-                                    <FaCheck className="text-green-800 mt-0.5 text-[18px] md:text-[20px] flex-shrink-0"/>
-                                    <span><span className="font-semibold underline underline-offset-4">Graph-Language Fusion (그래프·언어모델 통합)</span>: 텍스트-그래프 변환, GraphRAG, LLM 에이전트, 지식 기반 응답 생성</span>
-                                </div>
-                            </div>
-                            <div className="ml-6 text-gray-600 text-[14px] sm:text-[15px] md:text-[16px] lg:text-[17px] xl:text-[18px]">
-                                → 그래프와 LLM을 결합해 외부 지식을 활용하고, GraphRAG·에이전트 등 신뢰 가능하고 도메인에 적응하는 AI를 추구
-                            </div>
-                        </li>
-                        <li className="space-y-2 leading-snug">
-                            <div className="space-y-1">
-                                <div className="flex space-x-2">
-                                    <FaCheck className="text-green-800 mt-0.5 text-[18px] md:text-[20px] flex-shrink-0"/>
-                                    <span><span className="font-semibold underline underline-offset-4">Graph-Centric AI (그래프 분석·예측)</span>: 노드·그래프 분류, 링크 예측, 지식그래프 완성</span>
-                                </div>
-                            </div>
-                            <div className="ml-6 text-gray-600 text-[14px] sm:text-[15px] md:text-[16px] lg:text-[17px] xl:text-[18px]">
-                                → 노드·링크·그래프 수준의 분석·분류·예측을 통해 그래프 구축·확장 및 다른 딥러닝 모델과의 통합 기반을 마련
-                            </div>
-                        </li>
-                        <li className="space-y-2 leading-snug">
-                            <div className="space-y-1">
-                                <div className="flex space-x-2">
-                                    <FaCheck className="text-green-800 mt-0.5 text-[18px] md:text-[20px] flex-shrink-0"/>
-                                    <span><span className="font-semibold underline underline-offset-4">Language-Centric AI (자연어처리)</span>: 질의응답, 정보 검색/추출, 문서 분석, 지식·LLM 증류 및 응용</span>
-                                </div>
-                            </div>
-                            <div className="ml-6 text-gray-600 text-[14px] sm:text-[15px] md:text-[16px] lg:text-[17px] xl:text-[18px]">
-                                → 질의응답·검색·추출·문서 분석 등에 그래프 지식을 결합해 LLM 환각을 줄이고, 일관되고 근거 있는 응답 생성
-                            </div>
-                        </li>
-                        <li className="space-y-2 leading-snug">
-                            <div className="space-y-1">
-                                <div className="flex space-x-2">
-                                    <FaCheck className="text-green-800 mt-0.5 text-[18px] md:text-[20px] flex-shrink-0"/>
-                                    <span><span className="font-semibold underline underline-offset-4">Recommender Systems (추천시스템)</span>: 지식기반/설명가능한 추천, 멀티모달/대화형 추천, 그래프 기반 추천</span>
-                                </div>
-                            </div>
-                            <div className="ml-6 text-gray-600 text-[14px] sm:text-[15px] md:text-[16px] lg:text-[17px] xl:text-[18px]">
-                                → 사용자–아이템·지식 그래프를 확장해 의도·맥락·설명 가능성을 반영한 추천과 대화형 추천을 연구
-                            </div>
-                        </li>
-                        <li className="space-y-2 leading-snug">
-                            <div className="space-y-1">
-                                <div className="flex space-x-2">
-                                    <FaCheck className="text-green-800 mt-0.5 text-[18px] md:text-[20px] flex-shrink-0"/>
-                                    <span><span className="font-semibold underline underline-offset-4">Anomaly Detection (이상탐지)</span>: 네트워크/그래프 이상탐지, 사용자 행동 기반 이상탐지, 멀티모달 이상탐지</span>
-                                </div>
-                            </div>
-                            <div className="ml-6 text-gray-600 text-[14px] sm:text-[15px] md:text-[16px] lg:text-[17px] xl:text-[18px]">
-                                → 네트워크·행동·멀티모달 데이터를 그래프로 모델링하여, 행위 간 상관관계와 맥락을 반영한 이상 탐지를 수행
-                            </div>
-                        </li>
-                    </ul>
+                    {/* 연구 주제의 두 묶음을 카드 둘로 보여 준다 (RESEARCH_TOPIC_GROUPS). 카드의 테두리와 본문 글자 크기는 사이트의 다른 카드와 같은 값이다 (tailwind.config.ts 머리말).
+                        md 이상에서는 두 카드가 나란히, 그보다 좁으면 위아래로 놓인다. 두 카드의 높이는 같고, 항목이 적은 쪽은 항목마다 위아래 여백이 조금 넓어진다.
+                        색은 Topics 페이지와 같은 역할로 쓴다: 묶음 이름(Approaches, Applications)은 그 페이지의 구역 제목처럼 짙은 글자에 초록 밑줄을 가운데에 두고,
+                        주제 이름은 그 페이지의 카드 제목처럼 초록색이다. 항목 하나는 이름 줄(영문 이름)과 낱말 줄이다.
+                        낱말 하나하나는 줄 중간에서 끊기지 않는다 (줄은 낱말과 낱말 사이에서만 바뀐다). 낱말 줄은 첫 줄을 채운 뒤에 다음 줄로 넘어간다.
+                        넓은 화면(xl 이상, 카드 안쪽 폭 570px)에서 Approaches의 낱말 줄은 모두 두 줄, Applications는 되도록 한 줄이 되게 낱말의 길이를 맞춰 두었다
+                        (세 항목 × 세 줄과 네 항목 × 두 줄이라 두 카드의 높이가 거의 같다). 낱말을 고칠 때 이 줄 수가 유지되는지 본다. */}
+                    <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-5 break-keep text-left">
+                        {RESEARCH_TOPIC_GROUPS.map((group) => (
+                            <section key={group.name} className="flex flex-col bg-white px-4 md:px-5 pt-3 md:pt-3.5 pb-1 rounded-xl border border-gray-200 hover:border-brand-primary shadow-sm hover:shadow-md transition-all duration-200">
+                                <h3 className="text-center text-[20px] md:text-[22px] font-medium tracking-tight text-gray-900 leading-snug">
+                                    {group.name}
+                                </h3>
+                                <div className="mx-auto mt-1 w-12 border-b-4 border-border-accent" />
+                                <ul className="flex flex-1 flex-col list-none divide-y divide-gray-100">
+                                    {group.topics.map((topic) => (
+                                        <li key={topic.name} className="flex flex-1 flex-col justify-center py-2 md:py-2.5">
+                                            <p className="text-[16px] md:text-[18px] font-semibold text-brand-primary leading-snug">
+                                                {topic.name}
+                                            </p>
+                                            <p className="mt-0.5 text-[14.5px] md:text-[16.5px] text-gray-600 leading-snug">
+                                                {topic.keywords.map((keyword, index) => (
+                                                    <Fragment key={keyword}>
+                                                        <span className="inline-block">
+                                                            {topic.highlighted?.includes(keyword) ? <span className="font-semibold text-gray-800 underline underline-offset-4 decoration-brand-primary decoration-[1.5px]">{keyword}</span> : keyword}
+                                                            {index < topic.keywords.length - 1 && ','}
+                                                        </span>{' '}
+                                                    </Fragment>
+                                                ))}
+                                            </p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
+                        ))}
+                    </div>
                     <Link href='/research/topics'
                           className="px-6 py-2 mt-12 bg-green-800 hover:bg-[#f4f4f4] border-2 border-green-800 hover:text-green-800 text-white font-semibold rounded-lg shadow-lg transition duration-300">
                         Read More

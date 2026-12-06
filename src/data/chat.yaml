@@ -123,7 +123,7 @@ sections:
       - Graph-Centric AI (그래프 분석·예측): 노드·그래프 분류, 링크 예측, 그래프 생성, 지식그래프 구축과 품질 검증.
       - Language-Centric AI (자연어처리): 질의응답, 정보 검색·추출, 지식그래프 질의응답(멀티턴, 시간 지식그래프), LLM 환각 줄이기.
       - Recommender Systems (추천시스템): 생성형·LLM 기반 추천(Semantic ID, 추천 에이전트), 지식 기반의 설명 가능한 추천, 멀티모달·대화형 추천.
-      - Anomaly Detection (이상탐지): 네트워크·그래프 기반 이상탐지, 사용자 행동 모델링, 멀티모달 이상탐지.
+      - Anomaly Detection (이상탐지): 네트워크·그래프 기반 이상탐지, 사용자 행동 모델링, 멀티모달 이상탐지, 가짜뉴스 탐지(Fake News Detection).
       소개 자료: Topics 페이지에서 "Graph-based AI" 발표 자료(PDF, Part 1과 Part 2)를 받을 수 있다.
 
   - title: Contact and location (page /contact/information/)
