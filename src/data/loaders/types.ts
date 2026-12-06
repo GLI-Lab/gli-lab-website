@@ -239,6 +239,27 @@ export interface ChatContext {
   labInformation: string | null;
 }
 
+/**
+ * 챗봇 대화창의 예시 질문 한 분류 (`chat-examples.yaml`의 categories 하나).
+ * 대화창은 예시 목록을 펼치거나 새로 고칠 때마다 분류마다 show개씩 무작위로 골라 보여 준다 (src/components/Chat/exampleDeck.ts).
+ */
+export interface ChatExampleCategory {
+  /** 분류 이름. 화면에는 나오지 않는다 */
+  name: string;
+  /** 한 번에 이 분류에서 보여 줄 질문 수. 1 이상이다 (0으로 적힌 분류는 로더가 뺀다) */
+  show: number;
+  /** 보여 줄 수 있는 질문들 (often의 질문도 여기에 들어 있다). 하나 이상이고, 모든 분류를 통틀어 겹치는 것이 없다 (variants의 다른 표현까지 쳐서) */
+  questions: string[];
+  /** questions 가운데 다른 질문보다 두 배 자주 보여 줄 것 (yaml의 often 칸). 없거나 비어 있으면 모든 질문이 같은 횟수로 나온다 */
+  often?: string[];
+  /**
+   * 표현이 둘 이상인 질문들 (yaml에 [한글 질문, 영어 질문]처럼 묶어 적은 것). 목록 하나가 질문 하나의 표현들이고, 첫째 표현이 questions에 들어 있는 그 질문이다.
+   * 대화창은 그 질문이 나올 차례마다 표현 가운데 하나를 무작위로 골라 보여 준다. 나오는 횟수는 표현이 하나인 질문과 같다.
+   * 없으면 모든 질문의 표현이 하나다.
+   */
+  variants?: string[][];
+}
+
 export interface NewsData {
   date: string;
   type: 'Member' | 'Publication' | 'Funding' | 'General';

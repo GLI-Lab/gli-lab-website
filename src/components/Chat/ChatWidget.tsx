@@ -12,13 +12,15 @@ import {
   type RefObject,
 } from 'react';
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
-import { LuMaximize2, LuMinimize2, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
+import { LuMaximize2, LuMinimize2, LuRefreshCw, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
+import type { ChatExampleCategory } from '@/data/loaders/types';
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatRating } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
 import ChatMascot, { MASCOT_IMAGE_URL, type MascotMood } from './ChatMascot';
+import { createExampleDeck, type ExampleDeck } from './exampleDeck';
 import LinkedText from './LinkedText';
 import { useChat, type UiMessage } from './useChat';
 
@@ -63,10 +65,32 @@ import { useChat, type UiMessage } from './useChat';
  * 그 아래에는 이어서 물어볼 만한 질문이 버튼으로 뜬다 (많아야 둘: 가벼운 질문 하나, 연구실에 대한 진지한 질문 하나).
  * 모델이 답변과 함께 만든 것이고 (`src/lib/chat/followUps.ts`), 누르면 그 질문을 바로 보낸다. 모델이 제안하지 않았으면 뜨지 않는다.
  *
+ * 입력 상자 맨 앞의 전구 버튼은 예시 질문을 펼친다. 한국어 화면에서는 펼칠 때마다 질문 풀(`src/data/chat-examples.yaml`)에서
+ * 분류마다 하나씩 새로 골라 보여 준다 (exampleDeck.ts). 풀은 서버가 읽어 넘겨 주고, 고르는 일은 브라우저에서 한다.
+ * 목록이 펼쳐져 있는 동안 전구 버튼 오른쪽에 새로고침 버튼이 생긴다. 누르면 목록을 접지 않고 질문만 새로 고른다.
+ *
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
+ * @param examples 예시 질문 풀. `src/app/layout.tsx`가 getChatExamples()로 읽어 넘긴다. 넘기지 않거나 비어 있으면
+ *   코드에 적힌 예시 질문을 보여 준다 (STRINGS의 suggestions).
  */
-export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpoint?: string }) {
+export default function ChatWidget({
+  endpoint = DEFAULT_CHAT_ENDPOINT,
+  examples = NO_EXAMPLES,
+}: {
+  endpoint?: string;
+  examples?: readonly ChatExampleCategory[];
+}) {
   const [open, setOpen] = useState(false);
+  // 예시 질문을 나눠 주는 패. 대화창을 닫았다 열어도 앞에서 보여 준 질문을 이어서 피하도록 여기서 든다 (ChatPanel은 닫히면 사라진다).
+  // 처음 쓸 때 만들고, 받은 질문 풀이 바뀌면 (페이지를 서버에서 다시 받아 왔을 때) 새로 만든다.
+  const exampleDeck = useRef<{ pool: readonly ChatExampleCategory[]; deck: ExampleDeck } | null>(null);
+  /** 이번에 보여 줄 예시 질문들을 고른다. 풀이 비어 있으면 빈 목록이다. 버튼을 누른 때에만 부른다 (부를 때마다 결과가 다르다) */
+  const dealExamples = () => {
+    if (exampleDeck.current?.pool !== examples) exampleDeck.current = { pool: examples, deck: createExampleDeck(examples) };
+    return exampleDeck.current.deck.deal();
+  };
+  // 한 번에 보여 주는 것보다 질문이 많은 분류가 있는지. 없으면 새로 골라도 같은 질문이라 새로고침 버튼을 두지 않는다 (풀이 비어 있을 때도 그렇다).
+  const moreExamples = examples.some((category) => category.questions.length > category.show);
   // 사용자가 바꾼 대화창 크기(px). 바꾼 적이 없으면 null이고 기본 크기를 쓴다. 창을 닫아도 남도록 여기서 든다.
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   // "크게 보기" 버튼으로 가장 큰 크기가 되어 있는 동안에만 값이 있다: 버튼을 누르기 전의 크기 (null이면 기본 크기).
@@ -265,6 +289,8 @@ export default function ChatWidget({ endpoint = DEFAULT_CHAT_ENDPOINT }: { endpo
           narrow={narrow}
           panelRef={panelRef}
           reopenedRef={reopenedRef}
+          dealExamples={dealExamples}
+          moreExamples={moreExamples}
           maximized={sizeBeforeMax !== undefined}
           onClose={close}
           onResize={resizeByDrag}
@@ -514,6 +540,9 @@ function endSheetDrag(panel: HTMLElement, drag: SheetDrag, y: number, time: numb
 /** 입력칸이 늘어나는 최대 높이(px). 넘으면 입력칸 안에서 스크롤된다. */
 const INPUT_MAX_HEIGHT = 120;
 
+/** 예시 질문 풀을 받지 못했을 때의 값. 그릴 때마다 새 배열을 만들지 않게 한 번만 만들어 둔다 (ChatWidget이 풀이 바뀌었는지를 이 값으로 본다) */
+const NO_EXAMPLES: readonly ChatExampleCategory[] = [];
+
 /**
  * 대화창. 버튼을 누르거나 새로고침 전의 상태를 되살린 뒤에야 (둘 다 브라우저에서 일어난다) 그려지므로 서버에서는 그려지지 않는다.
  * 그래서 브라우저 언어(navigator.language)를 바로 읽어도 서버·브라우저 결과가 어긋날 일이 없다.
@@ -523,6 +552,8 @@ function ChatPanel({
   narrow,
   panelRef,
   reopenedRef,
+  dealExamples,
+  moreExamples,
   maximized,
   onClose,
   onResize,
@@ -535,6 +566,10 @@ function ChatPanel({
   panelRef: RefObject<HTMLElement | null>;
   /** 이 창이 새로고침으로 되살아난 것인지 (사용자가 방금 연 것이 아니다). 그때는 넓은 화면에서 포커스를 가져오지 않는다 */
   reopenedRef: RefObject<boolean>;
+  /** 질문 풀에서 이번에 보여 줄 예시 질문들을 고른다 (ChatWidget의 dealExamples). 풀이 비어 있으면 빈 목록을 준다 */
+  dealExamples: () => string[];
+  /** 질문 풀에 한 번에 보여 주는 것보다 많은 질문이 있는지. 그때에만 새로고침 버튼을 둔다 */
+  moreExamples: boolean;
   /** 닫는다. sheetOffset은 좁은 화면에서 시트가 이미 끌려 내려와 있는 거리(px)다 (끌어 닫을 때) */
   onClose: (sheetOffset?: number) => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
@@ -546,12 +581,16 @@ function ChatPanel({
 }) {
   const [t] = useState(pickStrings);
   const [draft, setDraft] = useState('');
-  /** 예시 질문 목록을 펼쳤는지. 처음에는 접혀 있다 */
-  const [showExamples, setShowExamples] = useState(false);
+  /** 펼쳐 놓은 예시 질문들. 접혀 있는 동안은 null이다 (처음에는 접혀 있다). 펼칠 때(toggleExamples)와 새로고침 버튼을 누를 때(refreshExamples) 새로 고른다 */
+  const [exampleQuestions, setExampleQuestions] = useState<string[] | null>(null);
+  const showExamples = exampleQuestions !== null;
   const { usage } = chat;
 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** 전구 버튼과 그 옆의 새로고침 버튼. 새로고침 버튼이 사라질 때 포커스를 전구 버튼으로 옮기는 데 쓴다 (toggleExamples) */
+  const bulbRef = useRef<HTMLButtonElement>(null);
+  const refreshRef = useRef<HTMLButtonElement>(null);
   /** 넓은 화면: 목록이 맨 아래(최신 대화)에 붙어 있는지. 사용자가 위로 올려 읽는 중이면 새 글자가 와도 끌어내리지 않는다. */
   const stickToBottom = useRef(true);
   /** 좁은 화면: 방금 질문을 보냈는지. 그 질문이 그려지면 목록을 맨 위(최신 대화)로 올린다. */
@@ -576,7 +615,7 @@ function ChatPanel({
   }, [narrow]);
 
   // 넓은 화면: 맨 아래를 보고 있었으면 새 글자가 올 때마다 따라 내려간다.
-  //   showExamples: 예시 질문을 펼치고 접으면 대화 목록의 높이가 바뀐다. 그때도 계속 맨 아래가 보이게 한다.
+  //   exampleQuestions: 예시 질문을 펼치거나 접거나 새로 고르면 (줄 수가 달라진다) 대화 목록의 높이가 바뀐다. 그때도 계속 맨 아래가 보이게 한다.
   // 좁은 화면: 답변이 입력창 바로 밑에서 아래로 자라므로 (질문을 밑으로 밀어낸다) 따라갈 것이 없다. 질문을 보낸 때에만 맨 위로 올린다
   //   (지난 대화를 내려 읽다가 보냈으면 새 질문이 보이지 않는다).
   useEffect(() => {
@@ -588,7 +627,7 @@ function ChatPanel({
       list.scrollTop = 0;
     }
     jumpToTop.current = false;
-  }, [chat.messages, showExamples, narrow]);
+  }, [chat.messages, exampleQuestions, narrow]);
 
   // 좁은 화면에서는 시트가 화면 아래에서 밀려 올라온다. "동작 줄이기"를 켠 사용자에게는 바로 나타난다.
   // (넓은 화면의 떠오르는 움직임은 className의 sm:animate-fade-up이다.) 열릴 때 한 번만 한다.
@@ -629,9 +668,31 @@ function ChatPanel({
     const touchDevice = window.matchMedia('(pointer: coarse)').matches;
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
     if (chat.busy) return;
-    setShowExamples(false);
+    setExampleQuestions(null);
     showNewest();
     chat.send(question);
+  };
+
+  // 전구 버튼: 예시 질문을 펼치거나 접는다. 펼칠 때마다 보여 줄 질문을 새로 고른다.
+  //   한국어 화면: 질문 풀(chat-examples.yaml)에서 분류마다 고른다. 풀이 비어 있으면 (파일을 읽지 못했다) 문구 묶음의 질문을 쓴다.
+  //   영어 화면: 풀이 한국어로만 적혀 있어서, 문구 묶음의 질문을 늘 그대로 쓴다.
+  const toggleExamples = () => {
+    if (showExamples) {
+      // 접으면 새로고침 버튼도 사라진다. 포커스가 거기 있었으면 전구 버튼으로 옮긴다 (사라진 버튼에 두면 포커스가 창 밖으로 나가 Esc로 닫히지 않는다).
+      if (document.activeElement === refreshRef.current) bulbRef.current?.focus();
+      setExampleQuestions(null);
+      return;
+    }
+    const dealt = t.lang === 'ko' ? dealExamples() : [];
+    setExampleQuestions(dealt.length > 0 ? dealt : t.suggestions);
+  };
+
+  // 새로고침 버튼 (전구 버튼 오른쪽): 목록을 펼쳐 둔 채로 질문만 새로 고른다. 풀에서 고르는 화면(한국어)이고 풀에 더 보여 줄 질문이 있을 때에만 버튼이 생긴다.
+  // 누른 버튼은 그 자리에 남으므로 포커스도 그대로다 (키보드로 이어서 누를 수 있다).
+  const canRefreshExamples = t.lang === 'ko' && moreExamples;
+  const refreshExamples = () => {
+    const dealt = dealExamples();
+    if (dealt.length > 0) setExampleQuestions(dealt);
   };
 
   const stop = () => {
@@ -861,17 +922,17 @@ function ChatPanel({
     </div>
   );
 
-  // 예시 질문. 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐진다. 대화 중에도 쓸 수 있다.
+  // 예시 질문. 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐진다. 대화 중에도 쓸 수 있다. 어떤 질문이 뜨는지는 toggleExamples가 정한다.
   // 입력 상자에서 대화 목록 반대쪽으로 펼쳐진다 (넓은 화면은 입력 상자 위, 좁은 화면은 아래). 입력 영역 안에 있어서
   // 대화 목록과는 구분선으로 나뉘고, 스크롤되는 말풍선과 붙어 보이지 않는다. 줄마다 가운데로 모은다 (justify-center).
-  const examples = showExamples && (
+  const examples = exampleQuestions && (
     <div
       id="chat-examples"
       role="group"
       aria-label={t.suggestionsLabel}
       className={`flex flex-wrap justify-center gap-1.5 ${narrow ? 'pb-0.5 pt-2' : 'pb-2 pt-0.5'}`}
     >
-      {t.suggestions.map((question) => (
+      {exampleQuestions.map((question) => (
         <button
           key={question}
           type="button"
@@ -901,8 +962,9 @@ function ChatPanel({
         {/* 예시 질문을 펼치고 접는 전구 버튼 (글자는 없고, 이름은 aria-label과 title에 있다). 보내기 버튼과 같은 크기이고, 입력칸이 여러 줄로 늘어나도 아래쪽에 붙어 있다.
             평소에는 회색 테두리에 회색 전구이고 바탕은 없다. 마우스를 올리거나 펼쳐져 있는 동안은 테두리와 전구가 초록색이 된다. */}
         <button
+          ref={bulbRef}
           type="button"
-          onClick={() => setShowExamples((shown) => !shown)}
+          onClick={toggleExamples}
           aria-expanded={showExamples}
           aria-controls="chat-examples"
           aria-label={t.suggestionsLabel}
@@ -913,6 +975,25 @@ function ChatPanel({
         >
           <IoBulbOutline size={18} aria-hidden="true" />
         </button>
+        {/* 예시 질문을 새로 고르는 버튼 (canRefreshExamples 참고). 목록이 펼쳐져 있는 동안에만 전구 버튼 오른쪽에 생긴다. 크기는 전구 버튼과 같고(28px)
+            모양은 일부러 다르게 했다: 전구는 테두리가 있는 둥근 네모, 이 버튼은 테두리 없이 옅은 초록 바탕의 동그라미다. 둘이 같은 모양이면
+            이 버튼이 전구 버튼의 꺼진 상태처럼 보인다. 마우스를 올리면 바탕이 조금 진해진다.
+            목록 안에 두지 않는 것은 자리가 움직이지 않게 하려는 것이다: 질문들은 새로 고를 때마다 줄바꿈과 줄 수가 달라지지만 입력 상자의 이 자리는 그대로여서
+            이어서 누르기 쉽다. 생기는 동안 입력칸이 36px 좁아지는데, 그때는 질문을 고르는 중이라 글을 쓰고 있지 않다.
+            답변을 받는 중에도 누를 수 있다 (질문을 보내는 것이 아니라 목록만 바꾼다). */}
+        {showExamples && canRefreshExamples && (
+          <button
+            ref={refreshRef}
+            type="button"
+            onClick={refreshExamples}
+            aria-controls="chat-examples"
+            aria-label={t.refreshExamples}
+            title={t.refreshExamples}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-primary/10 text-brand-primary transition hover:bg-brand-primary/20"
+          >
+            <LuRefreshCw size={15} aria-hidden="true" />
+          </button>
+        )}
         {/* 글자 크기: 좁은 화면(폰)은 16px. 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다.
             넓은 화면은 15px이다 (말풍선 14.5px보다 조금 크다). 줄 높이 20px에 위아래 여백 4px씩이어서, 한 줄일 때의 높이가 양옆 버튼(28px)과 같다. */}
         <textarea
@@ -1196,21 +1277,26 @@ function TypingDots() {
 }
 
 interface Strings {
+  /** 이 문구들의 언어. 예시 질문 풀(chat-examples.yaml)은 한국어로만 적혀 있어서 ko일 때에만 쓴다 */
+  lang: 'ko' | 'en';
   title: string;
   /** 캐릭터가 가끔 머리 위에 띄우는 말풍선 (대화창이 닫혀 있을 때) */
   greeting: string;
   intro: string;
   /**
-   * 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐지는 질문들. 누르면 그대로 보낸다. 세 종류다.
-   *   - 정보를 묻는 질문: 챗봇이 정확히 답할 수 있는 것 (src/data/chat.yaml의 sections에 있는 내용, 멤버 목록에 있는 인원수)
-   *   - 멤버의 모토를 빗댄 가벼운 질문이나 혼잣말: 프로필 yaml의 quote에서 온다. 그 멤버가 모토를 바꾸거나 연구실을 떠나면 함께 바꾼다
-   *     (모든 벽은 문일까? = 백혜윤, 날뛰어볼까? = 오병국, 매일 서툴어..ㅠㅠ = 이동천 "오늘의 서툶이 내일의 실력이 된다")
-   *   - 연구와 연구 생활에 대한 가벼운 질문 (연구실 주제의 미래 전망은?, 논문 쓰기 싫을 때는?, GNN이랑 LLM 중에 누가 이겨?): 정해진 답은 없고,
-   *     챗봇이 연구실 정보와 엮어 답한다 (chat.yaml의 instructions에 그 규칙이 있다)
+   * 코드에 적어 둔 예시 질문들. 입력 상자 맨 앞의 전구 버튼을 누르면 펼쳐지고, 누르면 그대로 보낸다.
+   *   - 영어 화면은 늘 이 질문들을 보여 준다.
+   *   - 한국어 화면은 평소에 질문 풀(src/data/chat-examples.yaml)에서 골라 보여 주고, 풀을 읽지 못했을 때에만 이 질문들을 보여 준다.
+   *     질문을 더하거나 바꾸려면 그 yaml을 고친다. 질문을 적는 규칙도 거기 머리말에 있다.
+   * 세 종류가 섞여 있다: 챗봇이 정확히 답할 수 있는 정보 질문 (src/data/chat.yaml의 sections와 멤버 목록에 답이 있다),
+   * 멤버의 좌우명을 빗댄 한마디 (프로필 yaml의 quote. 모든 벽은 문일까? = 백혜윤, 날뛰어볼까? = 오병국, 매일 서툴어..ㅠㅠ = 이동천),
+   * 연구 생활에 대한 가벼운 질문 (정해진 답은 없고 챗봇이 연구실 정보와 엮어 답한다). 그 멤버가 좌우명을 바꾸거나 연구실을 떠나면 함께 바꾼다.
    */
   suggestions: string[];
   /** 전구 버튼과 질문 묶음의 이름. 버튼에 글자가 없어서, 마우스를 올리면 뜨는 설명과 화면 읽기 프로그램이 이 이름을 쓴다 */
   suggestionsLabel: string;
+  /** 전구 버튼 오른쪽 새로고침 버튼의 이름 (글자 없는 버튼). 질문 풀에서 고르는 화면에서, 목록이 펼쳐져 있는 동안에만 나온다 */
+  refreshExamples: string;
   placeholder: string;
   /** 대화창 머리말의 오늘 사용량 표시("Limit 3/50")에 마우스를 올리면 뜨는 설명. 화면 읽기 프로그램은 이 문장을 읽는다 */
   usageDetail: (used: number, limit: number) => string;
@@ -1233,11 +1319,13 @@ interface Strings {
 /** 화면 문구. 브라우저 언어가 한국어면 ko, 아니면 en. */
 const STRINGS: Record<'ko' | 'en', Strings> = {
   ko: {
+    lang: 'ko',
     title: 'GLI Lab 챗봇',
     greeting: '안녕하세요!\n궁금한 것을 물어보세요.',
     intro: '안녕하세요! 궁금한 것을 물어보세요.',
     suggestions: ['지원하려면 어떻게 하나요?', '어떤 연구를 하나요?', '연구실 주제의 미래 전망은?', '구성원은 몇 명인가요?', '모든 벽은 문일까?', '날뛰어볼까?', '매일 서툴어..ㅠㅠ', '논문 쓰기 싫을 때는?', 'GNN이랑 LLM 중에 누가 이겨?'],
     suggestionsLabel: '예시 질문',
+    refreshExamples: '다른 질문 보기',
     placeholder: '메시지를 입력하세요',
     usageDetail: (used, limit) => `오늘 보낸 질문 ${used}건, 하루 한도 ${limit}건`,
     send: '보내기',
@@ -1259,11 +1347,13 @@ const STRINGS: Record<'ko' | 'en', Strings> = {
     },
   },
   en: {
+    lang: 'en',
     title: 'GLI Lab Assistant',
     greeting: 'Hello!\nAsk me anything.',
     intro: 'Hello! Ask me anything.',
     suggestions: ['How do I apply?', 'What does the lab research?', 'What is the future of this research?', 'How many members are there?', 'Is every wall a door?', 'Shall we run wild?', 'Still clumsy every day..', 'Tired of writing papers?', 'GNN vs. LLM: who wins?'],
     suggestionsLabel: 'Example questions',
+    refreshExamples: 'Show other questions',
     placeholder: 'Type a message',
     usageDetail: (used, limit) => `${used} of ${limit} questions used today`,
     send: 'Send',

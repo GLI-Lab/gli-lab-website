@@ -1,6 +1,7 @@
 import { unstable_cache } from 'next/cache';
 
 import { getChatContextUncached } from './chatContextLoader';
+import { getChatExamplesUncached } from './chatExamplesLoader';
 import { getNewsUncached } from './newsLoader';
 import { getPapersUncached } from './paperLoader';
 import { getPatentsUncached } from './patentLoader';
@@ -8,7 +9,7 @@ import { getProfilesUncached, getAlumniProfilesUncached } from './profileLoader'
 import { getProjectsUncached } from './projectLoader';
 import { getSeminarsUncached, type GetSeminarsOptions } from './seminarLoader';
 import { getStudiesUncached } from './studyLoader';
-import type { ChatContext, ProfileData, ProfileLinkTarget, ProfileLinks } from './types';
+import type { ChatContext, ChatExampleCategory, ProfileData, ProfileLinkTarget, ProfileLinks } from './types';
 
 const REVALIDATE_SECONDS = 3600;
 const isDev = process.env.NODE_ENV === 'development';
@@ -19,14 +20,23 @@ const DEPLOY_CACHE_BUST =
   process.env.NEXT_BUILD_ID ||
   'local';
 
-function createCachedLoader<T>(key: string, loader: () => Promise<T>, tags: string[]): () => Promise<T> {
+/**
+ * @param revalidate 결과를 기억해 두는 시간(초). false면 기한 없이 기억한다 (배포가 바뀌면 키가 달라져 새로 만든다).
+ *   이 값은 로더를 부른 정적 페이지의 재생성 주기(ISR)로 올라간다 (README의 3) 참고). 기한이 없는 로더는 주기를 만들지 않는다.
+ */
+function createCachedLoader<T>(
+  key: string,
+  loader: () => Promise<T>,
+  tags: string[],
+  revalidate: number | false = REVALIDATE_SECONDS,
+): () => Promise<T> {
   // 개발 모드에서는 캐시를 우회해서 YAML 변경이 즉시 반영되도록
   if (isDev) {
     return loader;
   }
   return () =>
     unstable_cache(loader, [key, DEPLOY_CACHE_BUST], {
-      revalidate: REVALIDATE_SECONDS,
+      revalidate,
       tags: ['loaders', ...tags],
     })();
 }
@@ -40,6 +50,9 @@ const loadSeminars = createCachedLoader('seminars', getSeminarsUncached, ['semin
 const loadProfiles = createCachedLoader('profiles-members', getProfilesUncached, ['profiles', 'profiles-members']);
 const loadAlumniProfiles = createCachedLoader('profiles-alumni', getAlumniProfilesUncached, ['profiles', 'profiles-alumni']);
 const loadChatContext = createCachedLoader('chat-context', getChatContextUncached, ['chat-context', 'profiles', 'profiles-members']);
+// 예시 질문은 모든 페이지의 layout이 부른다. 기한을 두면 그 1시간이 사이트의 모든 정적 페이지에 재생성 주기로 붙는다
+// (지금은 로더를 쓰지 않아 다음 배포까지 그대로인 Hiring, Topics 같은 페이지까지). yaml은 배포할 때만 바뀌므로 기한 없이 기억한다.
+const loadChatExamples = createCachedLoader('chat-examples', getChatExamplesUncached, ['chat-examples', 'profiles', 'profiles-members'], false);
 
 export const getNews = loadNews;
 export const getPapers = loadPapers;
@@ -60,6 +73,22 @@ export async function getChatContext(): Promise<ChatContext> {
   } catch (error) {
     console.error('Error building the chatbot context; answering without it:', error);
     return { instructions: null, labInformation: null };
+  }
+}
+
+/**
+ * 챗봇 대화창의 예시 질문 (`chat-examples.yaml`). 분류마다 질문 목록과 한 번에 보여 줄 개수가 들어 있다.
+ * 만드는 곳은 chatExamplesLoader.ts. 멤버 목록도 읽는다: 멤버의 좌우명을 빗댄 질문은 그 멤버가 현재 멤버일 때만 남긴다.
+ * 예외를 던지지 않는다. 모든 페이지의 layout이 부르므로, 이 파일 하나 때문에 사이트가 그려지지 않으면 안 된다.
+ * 읽지 못하면 빈 목록을 돌려주고, 그때 대화창은 코드에 적힌 예시 질문을 보여 준다. 실패한 결과는 캐시에 남지 않는다.
+ * 결과는 다음 배포까지 기억한다 (다른 로더와 달리 1시간 기한이 없다. 까닭은 위 loadChatExamples의 주석에 있다).
+ */
+export async function getChatExamples(): Promise<ChatExampleCategory[]> {
+  try {
+    return await loadChatExamples();
+  } catch (error) {
+    console.error('Error loading chat-examples.yaml; the chat widget shows its built-in examples:', error);
+    return [];
   }
 }
 
