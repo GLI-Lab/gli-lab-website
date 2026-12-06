@@ -45,12 +45,16 @@ const CLOSE_PATTERN = /<\/followups>/i;
  * 지시문에 붙이는 규칙. `src/data/chat.yaml`이 아니라 여기에 두는 이유: 이 글의 형식을 splitFollowUps가 그대로 읽는다.
  * 둘은 함께 바뀌어야 하므로 한 파일에 둔다. 바꾸면 `src/data/README.md` 6)의 표(분량)도 고친다.
  * 질문의 종류(가벼운 것 하나, 진지한 것 하나)가 이 글에 적혀 있으므로, 개수(CHAT_FOLLOW_UPS.count)를 바꾸면 이 글도 고친다.
- * "가벼운 질문"이 가리키는 범위는 chat.yaml의 규칙이 장난스럽게 받아 주라고 한 범위와 같다.
+ * "가벼운 질문"은 방금 나눈 이야기에서 방문자가 실제로 이어 물을 만한 것이다: 그 주제에 머물거나, 수리에게 묻거나, 자연스러울 때에만
+ * 대학원·연구 생활·연구실로 넘어간다. 처음에는 "연구실 주변의 이야기(대학원, 연구 생활, 논문, 그래프, AI)에 대한 장난스러운 질문"이라고
+ * 적었는데, 모델이 아무 주제에나 그래프를 붙였다 (고깃집을 묻는 질문에 "그래프도 불판 위에서 구우면 더 잘 익을까요?". 실제 모델로 받은
+ * 가벼운 질문 74개 중 31개가 그랬다). 그래서 2026-12-06에 말장난과 엉뚱한 가정을 막는 말로 바꿨다.
+ * "진지한 질문"은 방금 나눈 이야기와 이어지지 않아도 된다. 무슨 이야기를 하고 있었든 연구실 쪽으로 넘어갈 길을 하나 내 주는 것이 그 몫이다.
  */
 export const FOLLOW_UP_INSTRUCTIONS = [
   '# Follow-up questions',
   'After your answer, suggest two follow-up questions that the user might want to ask next:',
-  "1. A light one: a casual or playful question about something close to this lab's world (graduate school, research life, writing papers, graphs, AI), connected to what was just discussed when possible.",
+  '1. A light one: a casual question that follows naturally from what was just discussed, the kind a curious visitor would really ask next. It may stay on the topic, ask about you (수리), or lead from the topic toward graduate school, research life or this lab when that step is natural. It must make sense on its own and have a real answer: no puns or absurd what-ifs that mix graphs or AI into an unrelated topic.',
   '2. A serious one: a substantive question about the lab itself (its research, its members, how to join, how to reach it) that you can answer from Lab information.',
   'Neither may repeat anything from earlier in this conversation: not a question the user has already asked, not something an answer has already covered, and not a question you have already suggested (your earlier suggestions are in the same block at the end of your earlier replies). Rewording counts as repeating. Each question must lead somewhere new.',
   'Put them in a block at the very end of your reply, one question per line, the light one first, exactly in this form:',
