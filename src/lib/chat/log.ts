@@ -1,4 +1,4 @@
-import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS, koreaDay } from './contract';
+import { CHAT_LIMITS, CHAT_LOG_RETENTION_DAYS, koreaDay, type ChatQuestionSource } from './contract';
 import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTimeout, type ChatDataset } from './store';
 
 /**
@@ -14,6 +14,7 @@ import { CURRENT_DATASET, getRedis, KEY_PREFIXES, setHashFieldWithExpiry, withTi
  *   - IP는 남기지 않는다. 방문자는 한도를 셀 때와 같은 해시 값으로만 구분한다 (store.ts).
  *   - 대략의 위치(나라, 지역, 도시, 우편번호)는 남긴다. 호스팅(Vercel)이 IP로 추정해 요청 헤더에 넣어 주는 값이고,
  *     로컬 개발 서버에는 그 헤더가 없어서, 화면 확인용 표본("KR, 11, localhost")이 대신 들어간다.
+ *   - 방문자가 질문을 어떻게 보냈는지(직접 입력, 예시 질문, 후속 질문)는 위젯이 알려 준 대로 남긴다 (ChatLogEntry의 source).
  *
  * 저장 형태 (날짜는 한국 시간 기준. 관리자가 "어제의 대화"를 한국 날짜로 찾기 때문이다)
  *   - `<prefix>:log:<날짜>`      해시. 필드 = 기록 id, 값 = ChatLogEntry. 한 건만 골라 지울 수 있게 해시로 둔다.
@@ -53,6 +54,12 @@ export interface ChatLogEntry {
   page: string;
   /** 대략의 위치 (readPlace). 위치를 남기기 전의 기록에는 없다 */
   place?: ChatLogPlace;
+  /**
+   * 방문자가 질문을 어떻게 보냈는지: 직접 입력, 예시 질문, 후속 질문 (contract.ts의 ChatQuestionSource).
+   * 위젯이 요청에 적어 보낸 값이고, 서버는 확인하지 않고 그대로 남긴다.
+   * 없는 기록: 이 칸을 남기기 전(2026-12 초까지)의 기록, 위젯을 거치지 않은 요청, 이 칸이 생기기 전에 열어 둔 탭의 위젯이 보낸 질문.
+   */
+  source?: ChatQuestionSource;
   model: string;
   status: ChatLogStatus;
   /** status가 'upstream_error'일 때 모델 API가 돌려준 HTTP 상태. 연결 자체가 안 됐으면 0 */

@@ -20,12 +20,14 @@ import {
   DELETE_ALL_CONFIRM_TEXT,
   DELETE_ENTRIES_MAX,
   RATING_LABEL,
+  SOURCE_LABEL,
   STATUS_LABEL,
   type ChatAdminData,
   type ChatAdminResult,
   type ChatAdminSettings,
   type ChatDataset,
   type ChatLogEntry,
+  type ChatQuestionSource,
   type ChatRating,
   type ChatReviewScope,
 } from '@/lib/chatAdminShared';
@@ -41,7 +43,10 @@ import {
  * 삭제는 되돌릴 수 없어서 모두 확인 창을 거친다. 하루치와 전체는 확인 문구를 직접 입력해야 실행된다
  * (하루치는 그 날짜, 전체는 "전체 삭제". 같은 문구를 서버에서도 다시 확인한다).
  *
- * 목록에는 기록 한 건이 한 줄이다: 질문이 도착한 시각, 질문, (정상으로 끝나지 않았으면) 표시, 삭제.
+ * 목록에는 기록 한 건이 한 줄이다: 질문이 도착한 시각, 질문, (버튼으로 보낸 질문이면) 표시, (정상으로 끝나지 않았으면) 표시, 삭제.
+ * 질문을 보낸 방법은 셋이다: 직접 입력, 예시 질문, 후속 질문. 위젯이 질문마다 알려 준 값이다 (`src/lib/chat/contract.ts`의 ChatQuestionSource).
+ * 예시 질문과 후속 질문은 질문 옆의 표시로, 직접 입력은 질문 글자의 노란 바탕으로 알린다 (굵기는 그대로다).
+ * 그 값이 없는 기록(이 값을 남기기 전의 기록, 위젯을 거치지 않은 요청)에는 표시도 바탕도 없다.
  * 질문을 누르면 그 아래에 답변이 펼쳐지고, 다시 누르면 접힌다 (질문 앞의 화살표).
  *   - 답변 앞의 시각은 답변이 나오기 시작한 때다. 답변 아래에 부가 정보(첫 글자까지 걸린 시간, 전체 시간, 페이지, 모델)가 한 줄 붙는다.
  *   - 같은 부가 정보가 질문의 시각에 마우스를 올려도 뜬다. 터치 화면에는 올리는 동작이 없으므로 펼쳐서 본다.
@@ -113,6 +118,27 @@ const RATING_FILTERS: { value: ChatRating; label: string; Icon: typeof IoThumbsU
   { value: 'up', label: `${RATING_LABEL.up}만 보기`, Icon: IoThumbsUp },
   { value: 'down', label: `${RATING_LABEL.down}만 보기`, Icon: IoThumbsDown },
 ];
+
+/**
+ * 방문자가 질문을 어떻게 보냈는지를 보여 주는 방법은 둘이다.
+ *   - 버튼을 눌러 보낸 질문(예시, 후속)은 질문 옆에 표시를 붙인다 (SOURCE_BADGE). 이름은 SOURCE_LABEL에 있고, 여기는 모양과 마우스를 올렸을 때의 설명이다.
+ *     색은 상태 표시(빨강, 회색)와 평가 표시(초록, 노랑)가 쓰지 않는 것을 골랐다.
+ *   - 직접 입력한 질문은 표시를 붙이지 않고 질문 글자에 노란 바탕을 깐다 (TYPED_QUESTION). 방문자가 자기 말로 쓴 질문이 목록에서 먼저 눈에 띈다.
+ * 그 값이 없는 기록(이 값을 남기기 전의 기록, 위젯을 거치지 않은 요청)은 표시도 바탕도 없다.
+ */
+const SOURCE_BADGE: Record<Exclude<ChatQuestionSource, 'typed'>, { style: string; title: string }> = {
+  example: { style: 'bg-sky-50 text-sky-700', title: '방문자가 예시 질문 목록에서 골라 보낸 질문입니다.' },
+  followUp: { style: 'bg-violet-50 text-violet-700', title: '방문자가 답변 아래의 후속 질문 버튼을 눌러 보낸 질문입니다.' },
+};
+
+/**
+ * 직접 입력한 질문의 글자에 까는 노란 바탕. 사이트 본문의 강조(globals.css의 .highlight)와 같은 색이고, 굵기는 바꾸지 않는다 (다른 질문과 같다).
+ *   - 글자가 있는 곳에만 깔린다: 질문이 여러 줄이면 줄마다 글자 끝까지만 칠한다 (안쪽 span이 inline이라서다).
+ *   - 양옆으로 3px씩 더 칠하는 것은 그림자로 한다. padding으로 하면 글자가 그만큼 밀려 다른 줄의 질문과 시작 자리가 어긋난다.
+ *     box-decoration-clone: 줄이 바뀌는 자리에서도 줄마다 양옆을 칠한다.
+ */
+const TYPED_QUESTION = 'bg-[#ffff99] box-decoration-clone shadow-[3px_0_0_#ffff99,-3px_0_0_#ffff99]';
+const TYPED_QUESTION_TITLE = '방문자가 입력칸에 직접 적어 보낸 질문입니다.';
 
 /** 글을 파일로 내려받는다 (브라우저의 내려받기 폴더에 저장된다) */
 function downloadText(filename: string, text: string) {
@@ -372,6 +398,17 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
         : '개발용 데이터입니다. 실제 방문자의 대화 기록은 그대로입니다.'}
     </p>
   );
+
+  /** 방문자가 버튼을 눌러 보낸 질문의 표시 (예시 질문, 후속 질문). 직접 입력한 질문은 질문 글자의 노란 바탕으로 알리고, 그 값이 없는 기록이면 아무것도 없다 */
+  const sourceBadge = (entry: ChatLogEntry) => {
+    if (!entry.source || entry.source === 'typed') return null;
+    const { style, title } = SOURCE_BADGE[entry.source];
+    return (
+      <span title={title} className={`whitespace-nowrap px-1.5 py-0.5 rounded text-[12px] font-medium md:text-[13px] md:leading-[18.5px] ${style}`}>
+        {SOURCE_LABEL[entry.source]}
+      </span>
+    );
+  };
 
   const statusBadge = (entry: ChatLogEntry) => {
     if (entry.status === 'ok') return null;
@@ -854,8 +891,17 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                                   >
                                     {open ? <IoChevronDown size={14} /> : <IoChevronForward size={14} />}
                                   </span>
-                                  <span className="min-w-0 whitespace-pre-wrap break-words">{entry.question}</span>
+                                  <span className="min-w-0 whitespace-pre-wrap break-words">
+                                    {entry.source === 'typed' ? (
+                                      <span title={TYPED_QUESTION_TITLE} className={TYPED_QUESTION}>
+                                        {entry.question}
+                                      </span>
+                                    ) : (
+                                      entry.question
+                                    )}
+                                  </span>
                                 </div>
+                                {sourceBadge(entry)}
                                 {statusBadge(entry)}
                                 {ratingBadge(entry)}
                               </div>

@@ -2,10 +2,12 @@ import { readChatServerConfig, UPSTREAM_TIMEOUT_MS, type ChatPromptParts } from 
 import {
   CHAT_ANSWER_HEADER,
   CHAT_LIMITS,
+  CHAT_QUESTION_SOURCES,
   CHAT_USAGE_HEADERS,
   type ChatErrorBody,
   type ChatErrorCode,
   type ChatMessage,
+  type ChatQuestionSource,
 } from './contract';
 import { issueAnswerToken, saveFeedback } from './feedback';
 import { answerOnly, readFollowUps, splitFollowUps, withFollowUps } from './followUps';
@@ -67,7 +69,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   if (typeof body === 'string') {
     return errorResponse(400, 'invalid_request', body);
   }
-  const { messages, conversation, followUps } = body;
+  const { messages, conversation, followUps, source } = body;
 
   const visitor = await visitorId(request);
   const limit = await checkRateLimit(visitor, at);
@@ -103,6 +105,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
       conversation,
       page: refererPath(request),
       place: readPlace(request),
+      ...(source ? { source } : {}),
       model: config.model,
       question: messages[messages.length - 1].content,
       inputChars: modelMessages.reduce((sum, message) => sum + message.content.length, 0),
@@ -193,8 +196,10 @@ async function feedbackResponse(feedback: unknown, at: number): Promise<Response
 }
 
 /** 질문 요청의 본문(contract.ts의 ChatRequestBody)을 읽는다. 형식이 틀리면 이유를 문자열로 돌려준다. */
-function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: string; followUps: boolean } | string {
-  const { messages: list, conversation: given, followUps: wanted } = (body ?? {}) as Record<string, unknown>;
+function readQuestion(
+  body: unknown
+): { messages: ChatMessage[]; conversation: string; followUps: boolean; source: ChatQuestionSource | undefined } | string {
+  const { messages: list, conversation: given, followUps: wanted, source: sent } = (body ?? {}) as Record<string, unknown>;
   if (!Array.isArray(list) || list.length === 0) return '`messages` must be a non-empty array.';
   if (list.length > CHAT_LIMITS.maxMessages) return `At most ${CHAT_LIMITS.maxMessages} messages are allowed.`;
 
@@ -220,7 +225,9 @@ function readQuestion(body: unknown): { messages: ChatMessage[]; conversation: s
 
   // 대화 id는 기록을 묶는 데만 쓰므로, 형식이 틀렸다고 요청을 돌려보내지는 않는다.
   const conversation = typeof given === 'string' && CONVERSATION_ID.test(given) ? given : '';
-  return { messages, conversation, followUps: wanted === true };
+  // 질문을 어떻게 보냈는지도 기록에만 쓴다. 아는 값이 아니면 없는 것으로 본다.
+  const source = CHAT_QUESTION_SOURCES.find((known) => known === sent);
+  return { messages, conversation, followUps: wanted === true, source };
 }
 
 /** 질문할 때 보고 있던 페이지의 경로. 브라우저가 보내는 Referer 헤더에서 경로만 꺼낸다 (?뒤는 버린다). */

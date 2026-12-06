@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { koreaDay, type ChatRating, type ChatRole, type ChatUsage } from '@/lib/chat/contract';
+import { koreaDay, type ChatQuestionSource, type ChatRating, type ChatRole, type ChatUsage } from '@/lib/chat/contract';
 import { buildRequestMessages, ChatApiError, newConversationId, sendFeedback, streamChat, type ChatFailure } from './chatApi';
 
 /**
@@ -188,8 +188,11 @@ export function useChat(endpoint: string) {
   const patch = (id: number, change: (message: UiMessage) => UiMessage) =>
     setMessages((list) => list.map((message) => (message.id === id ? change(message) : message)));
 
-  /** 질문을 보낸다. 답변이 오는 중에는 무시한다. */
-  const send = async (text: string) => {
+  /**
+   * 질문을 보낸다. 답변이 오는 중에는 무시한다.
+   * @param source 방문자가 이 질문을 어떻게 보냈는지 (직접 입력, 예시 질문, 후속 질문). 서버가 기록에 남기고, 화면에는 쓰지 않는다
+   */
+  const send = async (text: string, source: ChatQuestionSource) => {
     const content = text.trim();
     // busy는 다음 렌더에야 바뀌므로, 같은 순간에 두 번 불리는 경우(Enter 연타)는 abortRef로 막는다.
     if (!content || busy || abortRef.current) return;
@@ -219,7 +222,7 @@ export function useChat(endpoint: string) {
       const request = buildRequestMessages(history.map(({ role, content, followUps }) => ({ role, content, followUps })));
       conversationRef.current ||= newConversationId();
       // followUps: true — 답변 뒤에 후속 질문을 덧붙여 달라고 청한다.
-      const body = { messages: request, conversation: conversationRef.current, followUps: true };
+      const body = { messages: request, conversation: conversationRef.current, followUps: true, source };
       const listeners = {
         usage: setUsage,
         answer: (answerToken: string) => patch(answerId, (message) => ({ ...message, answerToken })),

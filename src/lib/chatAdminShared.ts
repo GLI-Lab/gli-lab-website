@@ -4,11 +4,11 @@
  * (`import type`은 괜찮다. 타입만 가져오고 코드는 딸려 오지 않는다.)
  */
 
-import type { ChatRating } from '@/lib/chat/contract';
+import type { ChatQuestionSource, ChatRating } from '@/lib/chat/contract';
 import type { ChatLogEntry, ChatLogStatus } from '@/lib/chat/log';
 import type { ChatDataset } from '@/lib/chat/store';
 
-export type { ChatDataset, ChatLogEntry, ChatLogStatus, ChatRating };
+export type { ChatDataset, ChatLogEntry, ChatLogStatus, ChatQuestionSource, ChatRating };
 
 /** 주소의 ?data= 값으로도 쓴다 */
 export const CHAT_DATASETS: readonly ChatDataset[] = ['production', 'development'];
@@ -45,6 +45,12 @@ export const STATUS_LABEL: Record<Exclude<ChatLogStatus, 'ok'>, string> = {
   timeout: '시간 초과',
   upstream_error: '모델 호출 실패',
 };
+
+/**
+ * 방문자가 질문을 어떻게 보냈는지의 이름 (`src/lib/chat/contract.ts`의 ChatQuestionSource). 관리자 화면이 질문 옆에 표시로 붙인다.
+ * 그 값이 없는 기록(이 표시를 남기기 전의 기록, 위젯을 거치지 않은 요청)에는 표시가 없다.
+ */
+export const SOURCE_LABEL: Record<ChatQuestionSource, string> = { typed: '직접 입력', example: '예시 질문', followUp: '후속 질문' };
 
 /** 방문자가 남긴 평가의 이름. 위젯의 버튼("도움이 됐어요", "도움이 안 됐어요")을 줄여 쓴다 */
 export const RATING_LABEL: Record<ChatRating, string> = { up: '도움됨', down: '도움 안 됨' };

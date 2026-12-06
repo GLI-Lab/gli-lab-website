@@ -15,7 +15,7 @@ import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefre
 import { LuMaximize2, LuMinimize2, LuRefreshCw, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
 import type { ChatExampleCategory } from '@/data/loaders/types';
-import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatRating } from '@/lib/chat/contract';
+import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatQuestionSource, type ChatRating } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
@@ -658,19 +658,20 @@ function ChatPanel({
     inputRef.current?.focus();
     if (!draft.trim() || chat.busy) return;
     showNewest();
-    chat.send(draft);
+    chat.send(draft, 'typed');
     setDraft('');
   };
 
   // 예시 질문이나 답변 아래의 후속 질문을 누르면 그 질문을 바로 보내고 예시 목록을 접는다 (입력칸에 적던 글은 그대로 둔다).
   // 누른 버튼은 사라지므로 포커스를 옮겨 둔다. 터치 기기에서는 입력칸 대신 창으로 옮긴다 (입력칸이면 키보드가 올라와 답변을 가린다).
-  const ask = (question: string) => {
+  // source는 어느 버튼이었는지다 (예시 질문, 후속 질문). 서버가 기록에 남긴다.
+  const ask = (question: string, source: ChatQuestionSource) => {
     const touchDevice = window.matchMedia('(pointer: coarse)').matches;
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
     if (chat.busy) return;
     setExampleQuestions(null);
     showNewest();
-    chat.send(question);
+    chat.send(question, source);
   };
 
   // 전구 버튼: 예시 질문을 펼치거나 접는다. 펼칠 때마다 보여 줄 질문을 새로 고른다.
@@ -899,7 +900,7 @@ function ChatPanel({
       t={t}
       onSiteLink={leaveForPage}
       onRate={message.id === lastMessageId ? (rating) => chat.rate(message.id, rating) : undefined}
-      onAsk={message.id === lastMessageId ? ask : undefined}
+      onAsk={message.id === lastMessageId ? (question) => ask(question, 'followUp') : undefined}
     />
   ));
   const list = (
@@ -938,7 +939,7 @@ function ChatPanel({
           type="button"
           // 답변을 받는 중에는 새 질문을 보낼 수 없다.
           disabled={chat.busy}
-          onClick={() => ask(question)}
+          onClick={() => ask(question, 'example')}
           className={QUESTION_CHIP}
         >
           {question}

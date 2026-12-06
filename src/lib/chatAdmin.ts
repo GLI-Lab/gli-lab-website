@@ -1,5 +1,5 @@
 import { RATE_LIMITS, readChatServerConfig } from '@/lib/chat/config';
-import { CHAT_LOG_RETENTION_DAYS, type ChatRating } from '@/lib/chat/contract';
+import { CHAT_LOG_RETENTION_DAYS, CHAT_QUESTION_SOURCES, type ChatRating } from '@/lib/chat/contract';
 import { feedbackKey } from '@/lib/chat/feedback';
 import { logDay, logKey, logTagsOf, type ChatLogEntry, type ChatLogStatus } from '@/lib/chat/log';
 import { dailyTotalKey } from '@/lib/chat/rateLimit';
@@ -51,6 +51,8 @@ function toEntry(value: unknown): ChatLogEntry | null {
   const text = (field: unknown) => (typeof field === 'string' ? field : '');
   const status = STATUSES.includes(raw.status as ChatLogStatus) ? (raw.status as ChatLogStatus) : 'ok';
   const place = raw.place && typeof raw.place === 'object' ? (raw.place as Record<string, unknown>) : null;
+  // 질문을 어떻게 보냈는지. 이 칸이 없는 기록(예전 기록, 위젯을 거치지 않은 요청)이면 그대로 없다.
+  const source = CHAT_QUESTION_SOURCES.find((known) => known === raw.source);
   return {
     id: raw.id,
     at: raw.at,
@@ -60,6 +62,7 @@ function toEntry(value: unknown): ChatLogEntry | null {
     ...(place
       ? { place: { country: text(place.country), region: text(place.region), city: text(place.city), postal: text(place.postal) } }
       : {}),
+    ...(source ? { source } : {}),
     model: text(raw.model),
     status,
     ...(typeof raw.upstream === 'number' ? { upstream: raw.upstream } : {}),

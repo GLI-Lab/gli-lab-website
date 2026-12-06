@@ -106,6 +106,18 @@ export interface ChatMessage {
   followUps?: string[];
 }
 
+/**
+ * 방문자가 질문을 어떻게 보냈는지. 위젯이 질문마다 알려 주고 (ChatRequestBody의 source), 서버는 기록에 남기기만 한다 (`log.ts`).
+ * 관리자 화면이 질문 옆에 보여 준다. 답변을 만드는 데는 쓰지 않는다.
+ *   typed     입력칸에 직접 적어 보냄
+ *   example   예시 질문(전구 버튼으로 펼치는 목록) 가운데 하나를 누름
+ *   followUp  답변 아래의 후속 질문 버튼을 누름
+ */
+export type ChatQuestionSource = 'typed' | 'example' | 'followUp';
+
+/** 서버가 받는 ChatQuestionSource 값 전부. 이 밖의 값은 없는 것으로 본다 */
+export const CHAT_QUESTION_SOURCES: readonly ChatQuestionSource[] = ['typed', 'example', 'followUp'];
+
 const KOREA_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -139,6 +151,12 @@ export interface ChatRequestBody {
    * 열어 둔 위젯, curl)에 뜻 모를 글자가 보이지 않는다.
    */
   followUps?: boolean;
+  /**
+   * 선택. 방문자가 이번 질문(마지막 메시지)을 어떻게 보냈는지: 직접 입력, 예시 질문, 후속 질문 (ChatQuestionSource).
+   * 기록에 남기는 데만 쓴다. 위젯이 알려 주는 대로 적는 값이라, API를 직접 부르는 쪽은 아무 값이나 넣을 수 있다.
+   * 넣지 않았거나 형식이 틀리면 없는 것으로 본다 (기록에 칸을 만들지 않는다).
+   */
+  source?: ChatQuestionSource;
 }
 
 /**
