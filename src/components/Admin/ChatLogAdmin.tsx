@@ -65,8 +65,11 @@ import {
  * 평가로 걸러 볼 수 있다: "전체" 옆의 엄지 아이콘 둘이 도움됨만, 도움 안 됨만이다.
  * 평가는 기록과 함께 지워진다.
  *
- * 걸러 보기(평가, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
- * 평가를 받은 답변을 읽을 때 앞뒤 질문이 같이 보여야 하기 때문이다.
+ * 걸러 보기는 조건마다 단위가 다르다.
+ *   - 평가: 질문·답변 한 쌍 단위다. 그 평가를 받은 줄만 보이고, 같은 대화의 다른 질문은 숨는다. 대화 머리줄은 남아서 누구의 어느 대화인지 알려 주고,
+ *     "질문 5개 중 1개"처럼 숨은 줄이 있다는 것을 적는다. 머리줄의 "추출"과 "대화 삭제"는 걸러 보는 중에도 그 대화 전체에 적용된다 (확인 창에 개수가 나온다).
+ *   - 검색어, 방문자: 대화 단위다. 조건에 맞는 질문이 하나라도 있으면 그 대화의 줄을 모두 보여 준다 (찾은 질문의 앞뒤를 같이 읽을 수 있게).
+ *     평가로도 거르는 중이면, 그 평가를 받은 줄 가운데 검색어가 든 것이 있는 대화만 남는다.
  * 실패한 답변만 걸러 보는 버튼은 없다. 실패는 질문 옆의 빨간 표시와 날짜 아래 줄의 건수로 알린다.
  *
  * "추출" 버튼은 기록을 파일 하나(.md)로 내려받는다. LLM에 넣어 답변을 검토받는 데 쓴다. 삭제 버튼마다 옆에 하나씩, 셋이 있다.
@@ -302,19 +305,26 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
     if (!open) setAnswerToggles({});
   };
 
+  /**
+   * 지금 조건에서 보이는 대화와, 대화마다 보이는 줄(shown).
+   * 평가로 거르면 그 평가를 받은 줄만 남는다 (질문·답변 한 쌍 단위). 검색어와 방문자는 대화를 고른다: 남은 줄 가운데 검색어가 든 것이 있는 대화만 보인다.
+   */
   const visibleConversations = useMemo(() => {
-    return conversations.filter((conversation) => {
-      if (visitorFilter != null && conversation.visitor !== visitorFilter) return false;
-      return conversation.entries.some(
-        (entry) =>
-          (ratingFilter === 'all' || ratings[entry.id] === ratingFilter) &&
-          (needle === '' || entry.question.toLowerCase().includes(needle) || entry.answer.toLowerCase().includes(needle))
+    return conversations.flatMap((conversation) => {
+      if (visitorFilter != null && conversation.visitor !== visitorFilter) return [];
+      const shown = ratingFilter === 'all' ? conversation.entries : conversation.entries.filter((entry) => ratings[entry.id] === ratingFilter);
+      const found = shown.some(
+        (entry) => needle === '' || entry.question.toLowerCase().includes(needle) || entry.answer.toLowerCase().includes(needle)
       );
+      return found ? [{ conversation, shown }] : [];
     });
   }, [conversations, ratingFilter, needle, visitorFilter, ratings]);
 
+  /** 지금 보이는 줄 수 (평가로 거르는 중일 때 "질문 N건 중 M건"에 쓴다) */
+  const shownCount = visibleConversations.reduce((sum, { shown }) => sum + shown.length, 0);
+
   // 보이는 대화 중 하나라도 펼쳐져 있으면 버튼은 "모두 접기"다. 모두 접혀 있을 때만 "모두 펼치기"가 된다.
-  const anyConversationOpen = visibleConversations.some(isConversationOpen);
+  const anyConversationOpen = visibleConversations.some(({ conversation }) => isConversationOpen(conversation));
 
   const summary = useMemo(
     () => ({
@@ -751,10 +761,17 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                 <span className="sr-only">만 보는 중. 누르면 해제</span>
               </button>
             )}
-            {visibleConversations.length !== conversations.length && (
+            {/* 평가로 거르면 줄 단위라서 질문 수로, 그 밖에는(검색어, 방문자) 대화 단위라서 대화 수로 적는다. */}
+            {ratingFilter !== 'all' ? (
               <span className="text-gray-600">
-                대화 {formatCount(conversations.length)}개 중 {formatCount(visibleConversations.length)}개
+                질문 {formatCount(entries.length)}건 중 {formatCount(shownCount)}건
               </span>
+            ) : (
+              visibleConversations.length !== conversations.length && (
+                <span className="text-gray-600">
+                  대화 {formatCount(conversations.length)}개 중 {formatCount(visibleConversations.length)}개
+                </span>
+              )
             )}
             {/* 그날의 대화를 한꺼번에 접고 편다. 걸러 보는 중이어도 보이지 않는 대화까지 함께 바뀐다. */}
             {visibleConversations.length > 0 && (
@@ -772,10 +789,11 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
           {entries.length === 0 ? (
             <p className="text-gray-500">이 날짜에는 기록이 없습니다.</p>
           ) : visibleConversations.length === 0 ? (
-            <p className="text-gray-500">조건에 맞는 대화가 없습니다.</p>
+            <p className="text-gray-500">{ratingFilter !== 'all' ? '조건에 맞는 질문이 없습니다.' : '조건에 맞는 대화가 없습니다.'}</p>
           ) : (
             <ol className="space-y-2.5">
-              {visibleConversations.map((conversation) => {
+              {visibleConversations.map(({ conversation, shown }) => {
+                // 머리줄(시각, 위치, 질문 수)은 걸러 보는 중에도 대화 전체를 가리킨다. 그 아래의 줄만 shown을 따른다.
                 const first = conversation.entries[0];
                 const last = conversation.entries[conversation.entries.length - 1];
                 // 위치는 대화 안에서 위치가 남아 있는 첫 기록의 것을 쓴다 (한 대화는 같은 방문자라 위치도 같다).
@@ -817,7 +835,11 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                       >
                         방문자 <span className="font-mono">{shortVisitor(conversation.visitor)}</span>
                       </button>
-                      <span className="text-gray-600">질문 {formatCount(conversation.entries.length)}개</span>
+                      <span className="text-gray-600">
+                        질문 {formatCount(conversation.entries.length)}개
+                        {/* 평가로 걸러서 숨은 줄이 있으면 알린다. 머리줄의 추출과 대화 삭제는 숨은 줄까지 대화 전체에 적용되기 때문이다. */}
+                        {shown.length !== conversation.entries.length && ` 중 ${formatCount(shown.length)}개`}
+                      </span>
                       {!first.conversation && <span className="text-gray-500">위젯 밖에서 온 요청</span>}
                       <span className="ml-auto flex items-center gap-2">
                         {/* 대략의 위치 (나라 · 지역 · 도시). IP로 추정한 값이다. 마우스를 올리면 우편번호가 뜬다. */}
@@ -850,7 +872,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                     </div>
                     {conversationOpen && (
                       <ol id={`conversation-${first.id}`} className="divide-y divide-gray-100">
-                        {conversation.entries.map((entry) => {
+                        {shown.map((entry) => {
                           const open = isAnswerOpen(entry);
                           const details = describeEntry(entry, ratings[entry.id]);
                           return (
