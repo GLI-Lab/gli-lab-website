@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { Fragment, useMemo, useState, useTransition, type ReactNode } from 'react';
-import { IoChevronDown, IoChevronForward, IoFunnel, IoThumbsDown, IoThumbsUp } from 'react-icons/io5';
+import { IoChevronDown, IoChevronForward, IoFunnel } from 'react-icons/io5';
+import { LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
 import {
   deleteAllChatLogsAction,
@@ -43,7 +44,7 @@ import {
  * 삭제는 되돌릴 수 없어서 모두 확인 창을 거친다. 하루치와 전체는 확인 문구를 직접 입력해야 실행된다
  * (하루치는 그 날짜, 전체는 "전체 삭제". 같은 문구를 서버에서도 다시 확인한다).
  *
- * 목록에는 기록 한 건이 한 줄이다: 질문이 도착한 시각, 질문, (버튼으로 보낸 질문이면) 표시, (정상으로 끝나지 않았으면) 표시, 삭제.
+ * 목록에는 기록 한 건이 한 줄이다: 질문이 도착한 시각, 질문, (버튼으로 보낸 질문이면) 표시, (정상으로 끝나지 않았으면) 표시, (평가가 있으면) 엄지 아이콘, 삭제.
  * 질문을 보낸 방법은 셋이다: 직접 입력, 예시 질문, 후속 질문. 위젯이 질문마다 알려 준 값이다 (`src/lib/chat/contract.ts`의 ChatQuestionSource).
  * 예시 질문과 후속 질문은 질문 옆의 표시로, 직접 입력은 질문 글자의 노란 바탕으로 알린다 (굵기는 그대로다).
  * 그 값이 없는 기록(이 값을 남기기 전의 기록, 위젯을 거치지 않은 요청)에는 표시도 바탕도 없다.
@@ -59,8 +60,9 @@ import {
  *   - "대화 모두 접기"는 펼쳐 둔 답변도 함께 닫는다. 그 뒤에 대화를 펴면 질문만 보이는 처음 모습이다.
  *   - 검색어가 바뀌면 접어 둔 것을 잊고 모두 펼친다 (걸린 질문이 접힌 대화 속에 숨지 않도록).
  *
- * 방문자가 답변에 남긴 평가(위젯의 "도움이 됐어요 / 안 됐어요")는 질문 옆에 표시로 붙는다. 그날의 평가 수는 날짜 아래 줄에 있고
- * (실패, 중단, 평가가 있는 날에만 나오는 줄이다), 평가로 걸러 볼 수 있다: "전체" 옆의 엄지 아이콘 둘이 도움됨만, 도움 안 됨만이다.
+ * 방문자가 답변에 남긴 평가(위젯의 "도움이 됐어요 / 안 됐어요")는 질문 옆에 글자 없는 엄지 아이콘으로 붙는다 (초록 엄지 위 = 도움됨, 노란 엄지 아래 = 도움 안 됨).
+ * 글자가 든 표시는 질문을 보낸 방법과 상태이고 아이콘은 평가여서, 나란히 있어도 모양으로 갈린다. 그날의 평가 수는 따로 적지 않는다.
+ * 평가로 걸러 볼 수 있다: "전체" 옆의 엄지 아이콘 둘이 도움됨만, 도움 안 됨만이다.
  * 평가는 기록과 함께 지워진다.
  *
  * 걸러 보기(평가, 검색어, 방문자)는 대화 단위로 적용한다. 조건에 맞는 질문이 하나라도 있으면 그 대화를 통째로 보여 준다.
@@ -113,16 +115,19 @@ const isFailed = (entry: ChatLogEntry) => entry.status !== 'ok' && entry.status 
 const FILTER_ON = 'bg-interactive-primary text-white';
 const FILTER_OFF = 'bg-white text-gray-700 hover:bg-gray-100';
 
+/** 평가의 아이콘. 채팅창의 평가 버튼(`ChatWidget.tsx`의 RATING_ICONS)과 같은 것을 쓴다: 선으로 된 엄지이고, 고르거나 남긴 쪽은 안을 채운다 */
+const RATING_ICONS = { up: LuThumbsUp, down: LuThumbsDown } as const;
+
 /** 평가로 걸러 보는 버튼. 평가는 아이콘으로 보이고, 이름은 버튼의 설명(title, aria-label)에 있다 */
-const RATING_FILTERS: { value: ChatRating; label: string; Icon: typeof IoThumbsUp }[] = [
-  { value: 'up', label: `${RATING_LABEL.up}만 보기`, Icon: IoThumbsUp },
-  { value: 'down', label: `${RATING_LABEL.down}만 보기`, Icon: IoThumbsDown },
+const RATING_FILTERS: { value: ChatRating; label: string; Icon: typeof LuThumbsUp }[] = [
+  { value: 'up', label: `${RATING_LABEL.up}만 보기`, Icon: RATING_ICONS.up },
+  { value: 'down', label: `${RATING_LABEL.down}만 보기`, Icon: RATING_ICONS.down },
 ];
 
 /**
  * 방문자가 질문을 어떻게 보냈는지를 보여 주는 방법은 둘이다.
  *   - 버튼을 눌러 보낸 질문(예시, 후속)은 질문 옆에 표시를 붙인다 (SOURCE_BADGE). 이름은 SOURCE_LABEL에 있고, 여기는 모양과 마우스를 올렸을 때의 설명이다.
- *     색은 상태 표시(빨강, 회색)와 평가 표시(초록, 노랑)가 쓰지 않는 것을 골랐다.
+ *     색은 상태 표시(빨강, 회색)가 쓰지 않는 것을 골랐다. 방문자의 평가는 글자 없는 엄지 아이콘이라 (ratingMark) 모양부터 다르다.
  *   - 직접 입력한 질문은 표시를 붙이지 않고 질문 글자에 노란 바탕을 깐다 (TYPED_QUESTION). 방문자가 자기 말로 쓴 질문이 목록에서 먼저 눈에 띈다.
  * 그 값이 없는 기록(이 값을 남기기 전의 기록, 위젯을 거치지 않은 요청)은 표시도 바탕도 없다.
  */
@@ -315,13 +320,11 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
     () => ({
       failed: entries.filter(isFailed).length,
       stopped: entries.filter((entry) => entry.status === 'stopped').length,
-      ratedUp: entries.filter((entry) => ratings[entry.id] === 'up').length,
-      ratedDown: entries.filter((entry) => ratings[entry.id] === 'down').length,
     }),
-    [entries, ratings]
+    [entries]
   );
 
-  /** 날짜 아래에 적을 것들: 실패, 중단, 평가. 있는 것만 들어간다 */
+  /** 날짜 아래에 적을 것들: 실패, 중단. 있는 것만 들어간다. 평가 수는 적지 않는다 (평가는 질문 옆의 엄지 아이콘과 걸러 보기 버튼으로 본다) */
   const notable: ReactNode[] = [];
   if (summary.failed > 0) {
     notable.push(
@@ -331,14 +334,6 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
     );
   }
   if (summary.stopped > 0) notable.push(<>중단 {formatCount(summary.stopped)}건</>);
-  if (summary.ratedUp > 0 || summary.ratedDown > 0) {
-    notable.push(
-      <>
-        평가: {RATING_LABEL.up} {formatCount(summary.ratedUp)}건, {RATING_LABEL.down}{' '}
-        <span className={summary.ratedDown > 0 ? 'font-medium text-amber-800' : ''}>{formatCount(summary.ratedDown)}</span>건
-      </>
-    );
-  }
 
   // 표에는 기록이 있는 날만 둔다. 오늘과 지금 펼친 날은 비어 있어도 둔다.
   const listedDays = days.filter(
@@ -430,19 +425,26 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
     );
   };
 
-  /** 방문자가 그 답변에 남긴 평가의 표시. 남기지 않았으면 없다 */
-  const ratingBadge = (entry: ChatLogEntry) => {
+  /**
+   * 방문자가 그 답변에 남긴 평가의 표시. 남기지 않았으면 없다.
+   * 글자 없이 엄지 아이콘만 둔다: 초록 엄지 위가 도움됨, 노란 엄지 아래가 도움 안 됨이다. 초록은 사이트의 brand 색이다 (채팅창이 누른 평가 버튼에 쓰는 색). 아이콘은 채팅창이 남긴 평가를 보여 줄 때와 같이
+   * 안을 채운 모양이다 (RATING_ICONS). 글자가 든 표시(질문을 보낸 방법, 상태)와
+   * 모양이 달라서 나란히 있어도 평가인 줄 바로 안다. 이름은 마우스를 올리면 뜨고 (title), 화면 읽기 프로그램에는 aria-label로 읽힌다.
+   * 펼친 답변 아래의 부가 정보에도 글자로 적혀 있다 (describeEntry).
+   * h-[1.5em]: 질문 한 줄의 높이만큼의 칸을 두고 아이콘을 그 가운데에 둔다 (질문 앞의 화살표와 같은 방법).
+   */
+  const ratingMark = (entry: ChatLogEntry) => {
     const rating = ratings[entry.id];
     if (!rating) return null;
+    const Icon = RATING_ICONS[rating];
     return (
       <span
+        role="img"
+        aria-label={`방문자 평가: ${RATING_LABEL[rating]}`}
         title={`방문자가 이 답변을 "${RATING_LABEL[rating]}"으로 평가했습니다.`}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] font-medium md:text-[13px] md:leading-[18.5px] ${
-          rating === 'up' ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'
-        }`}
+        className={`flex h-[1.5em] shrink-0 items-center ${rating === 'up' ? 'text-brand-primary' : 'text-amber-600'}`}
       >
-        {rating === 'up' ? <IoThumbsUp aria-hidden="true" size={11} /> : <IoThumbsDown aria-hidden="true" size={11} />}
-        {RATING_LABEL[rating]}
+        <Icon aria-hidden="true" size={15} fill="currentColor" />
       </span>
     );
   };
@@ -714,7 +716,8 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                   onClick={() => setRatingFilter(value)}
                   className={`inline-flex items-center px-2.5 py-1 ${ratingFilter === value ? FILTER_ON : FILTER_OFF}`}
                 >
-                  <Icon aria-hidden="true" size={15} />
+                  {/* 채팅창의 평가 버튼과 같다: 선으로 된 아이콘이고, 고른 쪽은 안을 같은 색으로 채운다 */}
+                  <Icon aria-hidden="true" size={15} fill={ratingFilter === value ? 'currentColor' : 'none'} />
                 </button>
               ))}
             </div>
@@ -903,7 +906,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                                 </div>
                                 {sourceBadge(entry)}
                                 {statusBadge(entry)}
-                                {ratingBadge(entry)}
+                                {ratingMark(entry)}
                               </div>
                               <button
                                 type="button"
