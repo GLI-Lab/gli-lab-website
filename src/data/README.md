@@ -30,7 +30,8 @@
 | `getProjects` | `project.yaml` |
 | `getProfiles` / `getAlumniProfiles` | `profiles/*.yaml` |
 | `getChatContext` | `chat.yaml`, `profiles/*.yaml` (6) 참고) |
-| `getChatExamples` | `chat-examples.yaml`, `profiles/*.yaml` (7) 참고). 이것만 1시간 기한 없이 다음 배포까지 기억한다 |
+| `getChatExamples` | `chat-examples.yaml`, `profiles/*.yaml` (7) 참고). 1시간 기한 없이 다음 배포까지 기억한다 |
+| `getChatProfilePages` | `profiles/*.yaml`. 현재 멤버의 프로필 페이지 경로와 이름이다. 챗봇 대화창이 답변 속의 프로필 링크에 그 멤버의 이름을 적는 데 쓴다 (`src/components/Chat/README.md`의 10). 이것도 기한 없이 다음 배포까지 기억한다 (예시 질문처럼 모든 페이지의 layout이 부른다) |
 
 `getProfileLinks()`는 위 프로필 로더를 호출하므로 캐시를 그대로 쓴다. `getGalleryItems()`는 여기에 없다.
 

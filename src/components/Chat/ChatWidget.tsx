@@ -14,14 +14,14 @@ import {
 import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefresh, IoStop } from 'react-icons/io5';
 import { LuMaximize2, LuMinimize2, LuRefreshCw, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
-import type { ChatExampleCategory } from '@/data/loaders/types';
+import type { ChatExampleCategory, ChatProfilePages } from '@/data/loaders/types';
 import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatQuestionSource, type ChatRating } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
 import ChatMascot, { MASCOT_IMAGE_URL, type MascotMood } from './ChatMascot';
 import { createExampleDeck, type ExampleDeck } from './exampleDeck';
-import LinkedText from './LinkedText';
+import LinkedText, { pendingLinkStart } from './LinkedText';
 import { useChat, type UiMessage } from './useChat';
 
 /**
@@ -72,13 +72,17 @@ import { useChat, type UiMessage } from './useChat';
  * @param endpoint 챗봇 API 주소. API를 다른 서버로 옮기면 그 주소를 넘긴다.
  * @param examples 예시 질문 풀. `src/app/layout.tsx`가 getChatExamples()로 읽어 넘긴다. 넘기지 않거나 비어 있으면
  *   코드에 적힌 예시 질문을 보여 준다 (STRINGS의 suggestions).
+ * @param profilePages 멤버 프로필 페이지의 경로와 이름. `src/app/layout.tsx`가 getChatProfilePages()로 읽어 넘긴다. 답변 속의 프로필 링크에
+ *   그 멤버의 이름을 적는 데 쓴다 (LinkedText.tsx). 넘기지 않으면 프로필 링크에는 "Members"가 적힌다.
  */
 export default function ChatWidget({
   endpoint = DEFAULT_CHAT_ENDPOINT,
   examples = NO_EXAMPLES,
+  profilePages,
 }: {
   endpoint?: string;
   examples?: readonly ChatExampleCategory[];
+  profilePages?: ChatProfilePages;
 }) {
   const [open, setOpen] = useState(false);
   // 예시 질문을 나눠 주는 패. 대화창을 닫았다 열어도 앞에서 보여 준 질문을 이어서 피하도록 여기서 든다 (ChatPanel은 닫히면 사라진다).
@@ -291,6 +295,7 @@ export default function ChatWidget({
           reopenedRef={reopenedRef}
           dealExamples={dealExamples}
           moreExamples={moreExamples}
+          profilePages={profilePages}
           maximized={sizeBeforeMax !== undefined}
           onClose={close}
           onResize={resizeByDrag}
@@ -554,6 +559,7 @@ function ChatPanel({
   reopenedRef,
   dealExamples,
   moreExamples,
+  profilePages,
   maximized,
   onClose,
   onResize,
@@ -570,6 +576,8 @@ function ChatPanel({
   dealExamples: () => string[];
   /** 질문 풀에 한 번에 보여 주는 것보다 많은 질문이 있는지. 그때에만 새로고침 버튼을 둔다 */
   moreExamples: boolean;
+  /** 멤버 프로필 페이지의 경로와 이름. 답변 속의 프로필 링크에 이름을 적는 데 쓴다 (LinkedText) */
+  profilePages?: ChatProfilePages;
   /** 닫는다. sheetOffset은 좁은 화면에서 시트가 이미 끌려 내려와 있는 거리(px)다 (끌어 닫을 때) */
   onClose: (sheetOffset?: number) => void;
   /** 사용자가 가장자리를 끌어 크기를 바꿀 때마다 부른다 */
@@ -899,6 +907,7 @@ function ChatPanel({
       message={message}
       t={t}
       onSiteLink={leaveForPage}
+      profilePages={profilePages}
       onRate={message.id === lastMessageId ? (rating) => chat.rate(message.id, rating) : undefined}
       onAsk={message.id === lastMessageId ? (question) => ask(question, 'followUp') : undefined}
     />
@@ -1153,18 +1162,24 @@ function MessageBubble({
   message,
   t,
   onSiteLink,
+  profilePages,
   onRate,
   onAsk,
 }: {
   message: UiMessage;
   t: Strings;
   onSiteLink: () => void;
+  profilePages?: ChatProfilePages;
   onRate?: (rating: ChatRating | null) => void;
   onAsk?: (question: string) => void;
 }) {
-  const waiting = message.state === 'streaming' && !message.content;
-  // 답변 속의 주소만 링크로 바꾼다. 방문자가 적은 글은 그대로 둔다.
-  const content = message.role === 'assistant' ? <LinkedText text={message.content} onSiteLink={onSiteLink} /> : message.content;
+  // 오는 중인 답변은 끝에 걸린, 아직 다 오지 않았을 수 있는 주소를 빼고 보여 준다. 주소가 끝까지 온 뒤에 칩 하나로 나타난다 (pendingLinkStart).
+  const streaming = message.role === 'assistant' && message.state === 'streaming';
+  const text = streaming ? message.content.slice(0, pendingLinkStart(message.content)) : message.content;
+  // 보여 줄 글자가 아직 없으면 점 세 개다 (첫 글자를 기다릴 때와, 답변이 주소로 시작해 그 주소가 오는 중일 때).
+  const waiting = message.state === 'streaming' && !text;
+  // 답변 속의 주소만 링크(아이콘과 이름이 든 칩)로 바꾼다. 방문자가 적은 글은 그대로 둔다.
+  const content = message.role === 'assistant' ? <LinkedText text={text} onSiteLink={onSiteLink} profilePages={profilePages} /> : message.content;
   const ratable = message.role === 'assistant' && message.state === 'done' && !!message.answerToken;
   const followUps = (message.role === 'assistant' && message.state === 'done' && onAsk && message.followUps) || [];
 
@@ -1240,7 +1255,7 @@ const RATINGS: readonly ChatRating[] = ['up', 'down'];
 const RATING_ICONS = { up: LuThumbsUp, down: LuThumbsDown } as const;
 
 /**
- * 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 링크로 바꾼다).
+ * 말풍선. 답변은 받은 글자를 그대로 보여 준다 (Markdown을 해석하지 않는다. 줄바꿈을 살리고, 주소만 LinkedText가 아이콘과 이름이 든 링크 칩으로 바꾼다).
  * 좁은 화면(폰)에서는 대화창 안의 글자가 0.5px씩 작다 (말풍선 14px, 제목 15px, 예시 질문과 오류 문구 13px).
  * 좁은 화면의 입력칸만은 16px이다: 그보다 작으면 iOS Safari가 입력칸을 누를 때 화면을 확대한다. 넓은 화면의 입력칸은 15px이다.
  */

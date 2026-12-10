@@ -240,6 +240,12 @@ export interface ChatContext {
 }
 
 /**
+ * 챗봇 대화창이 답변 속의 프로필 페이지 링크에 붙이는 이름 (src/components/Chat/LinkedText.tsx).
+ * 키는 현재 멤버의 프로필 페이지 경로다. 끝의 "/"는 없다 (예: "/people/members/2024-07-hyeyoon-baek"). 값은 그 멤버의 이름이다.
+ */
+export type ChatProfilePages = Record<string, { ko: string; en: string }>;
+
+/**
  * 챗봇 대화창의 예시 질문 한 분류 (`chat-examples.yaml`의 categories 하나).
  * 대화창은 예시 목록을 펼치거나 새로 고칠 때마다 분류마다 show개씩 무작위로 골라 보여 준다 (src/components/Chat/exampleDeck.ts).
  */

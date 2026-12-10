@@ -4,7 +4,7 @@ import fs from 'fs/promises';
 
 import { getProfileSectionBasePath } from '@/lib/profileSlug';
 import { getProfilesUncached } from './profileLoader';
-import type { ChatContext, ChatContextSection, ProfileData } from './types';
+import type { ChatContext, ChatContextSection, ChatProfilePages, ProfileData } from './types';
 
 /**
  * 챗봇 지시문의 재료를 만든다: 챗봇이 따르는 규칙과, 챗봇에 알려 주는 연구실 정보. 서버 전용.
@@ -147,9 +147,24 @@ function memberBlock(profile: ProfileData): string {
     ['links', links],
     ['motto', oneLine(profile.quote)],
     ['reflection', oneLine(profile.reflection)],
-    ['profile page', `${getProfileSectionBasePath('members')}/${profile.id}/`],
+    ['profile page', `${profilePagePath(profile)}/`],
   ];
   return [firstLine, ...details.filter(([, value]) => value).map(([label, value]) => `  ${label}: ${value}`)].join('\n');
+}
+
+/** 멤버의 프로필 페이지 경로. 끝의 "/"는 없다. 지시문의 "profile page" 줄과 대화창의 링크 이름(getChatProfilePagesUncached)이 함께 쓴다 */
+const profilePagePath = (profile: ProfileData) => `${getProfileSectionBasePath('members')}/${profile.id}`;
+
+/**
+ * 대화창이 답변 속의 프로필 페이지 링크에 붙일 이름: 프로필 페이지 경로 → 그 멤버의 이름.
+ * 챗봇이 답변에 적는 프로필 경로는 위 memberBlock의 "profile page" 줄에서 온 것이다. 그래서 같은 목록(현재 멤버)과 같은 경로로 만든다.
+ * `index.ts`의 getChatProfilePages가 캐시로 감싸서 내보내고, `src/app/layout.tsx`가 대화창(ChatWidget)에 넘긴다.
+ */
+export async function getChatProfilePagesUncached(): Promise<ChatProfilePages> {
+  const profiles = await getProfilesUncached();
+  return Object.fromEntries(
+    profiles.map((profile) => [profilePagePath(profile), { ko: profile.name_ko.trim(), en: profile.name_en.trim() }]),
+  );
 }
 
 /** 현재 멤버 구역. 출처는 멤버 페이지와 같다: `src/data/profiles/`에서 가장 최신 학기의 `profiles.yaml` */
