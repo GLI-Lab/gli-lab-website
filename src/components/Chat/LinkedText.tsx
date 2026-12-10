@@ -54,6 +54,7 @@ const SITE_SECTIONS = ['people', 'publications', 'research', 'board', 'contact']
  * 사이트 페이지의 이름과 아이콘. 키는 끝의 "/"가 없는 경로다. 이름은 머리말 메뉴(`src/components/Header.tsx`의 menus)에 적힌 것과 같게 둔다
  * (꾸밈 글자와 괄호 속 설명 "(All)"은 뺀다). 방문자가 칩에서 본 이름을 메뉴에서 그대로 찾을 수 있다.
  * 페이지를 더하거나 메뉴의 이름을 바꾸면 여기도 고친다. 빠져 있어도 링크는 되고, 이름 자리에 경로가 그대로 나온다.
+ * 챗봇이 답변에 적을 수 있는 페이지 주소는 `src/data/chat.yaml`의 "Website pages" 구역에 있다. 페이지를 더하면 거기에도 적는다.
  * 그 아래의 경로(/publications/papers/… 등)는 가장 가까운 위 페이지의 이름과 아이콘을 쓴다.
  */
 const SITE_PAGES: Record<string, { title: string; Icon: IconType }> = {
