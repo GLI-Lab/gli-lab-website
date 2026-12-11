@@ -35,8 +35,11 @@
 #       "If the answer already has a sentence that sends the visitor to that page…"  없을 때는 "논문 페이지에서 확인해 주세요" 뒤에
 #       "자세한 목록은 … 에서 볼 수 있어요"가 한 번 더 붙었다 (논문, 과제, 졸업생을 묻는 질문 3번에 3번).
 #       "Give at most three links…"  멤버 전체나 학부생 전체를 물을 때 프로필 링크를 사람 수만큼 늘어놓지 않고 Members 페이지 하나만 적게 한다.
-#     같은 대화에서 한 번 준 링크를 다시 적지 않게 하는 문장도 넣어 봤는데, 모델이 10번에 3번만 따라서 뺐다.
-#     그래서 같은 주제로 이어 물으면 답변마다 같은 링크가 붙는다. 링크를 전처럼 줄이려면 이 줄을 2026-12-10 이전의 문장으로 되돌린다:
+#     같은 대화에서 한 번 준 링크를 다시 적지 않게 하는 문장도 여기에 넣어 봤는데, 모델이 10번에 3번만 따라서 뺐다.
+#     그 일은 코드가 한다: 서버가 지난 답변에서 이미 준 페이지 주소를 찾아 지시문 끝에 목록으로 적어 주고, 그것을 다시 적지 말라고 한다
+#     (src/lib/chat/givenLinks.ts. 이 파일에는 그 글이 없다). 그래서 같은 주제로 이어 물어도 같은 링크는 처음 한 번만 붙는다.
+#     주소로 치는 것은 이 파일과 멤버 목록에 적힌 경로뿐이라, 여기에 페이지를 더하면 그 페이지도 저절로 들어간다.
+#     링크 자체를 전처럼 줄이려면 이 줄을 2026-12-10 이전의 문장으로 되돌린다:
 #       Page paths (for example /people/members/) point to pages of this website. Give one only when the visitor asks where to find
 #       something, asks how to contact the lab or apply, or wants more detail than you have. Otherwise do not end an answer with a page path.
 #   - 음식점 규칙("When a visitor asks what or where to eat…")은 모델이 학습해서 아는 가게 이름을 말하게 한다 (검색하지 않는다).

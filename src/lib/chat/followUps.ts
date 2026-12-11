@@ -68,6 +68,15 @@ export const FOLLOW_UP_INSTRUCTIONS = [
 ].join('\n');
 
 /**
+ * 후속 질문 규칙 뒤에 다른 지시(이미 준 링크. givenLinks.ts)가 붙을 때 그 끝에 덧붙이는 한 줄 (config.ts의 buildSystemPrompt).
+ * 그 지시는 답변의 끝 문장을 다루는데, 그것만 붙였을 때는 모델이 질문 묶음까지 빼먹는 일이 있었다.
+ * 실제 모델로 잰 값 (2026-12-10. 이어진 답변 가운데 버튼이 하나도 없던 것): 그 지시가 없을 때 15개 중 0개,
+ * 그 지시만 붙였을 때 30개 중 4개, 이 줄을 덧붙인 뒤 15개 중 1개. 수가 적어서 이 줄의 효과는 확실하지 않다.
+ */
+export const FOLLOW_UP_REMINDER =
+  'This only changes which links the answer has. After the answer, still write the follow-up block at the very end of your reply as described under "Follow-up questions".';
+
+/**
  * 요청에 실려 온 지난 제안(ChatMessage의 followUps)을 읽는다. 형식에 맞는 것만 남긴다.
  * 누구나 보낼 수 있는 값이므로 서버가 보낼 때와 같은 기준(개수, 길이, 한 줄)으로 다시 추린다.
  */

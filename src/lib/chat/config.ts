@@ -1,5 +1,6 @@
 import { CHAT_FOLLOW_UPS } from './contract';
-import { FOLLOW_UP_INSTRUCTIONS } from './followUps';
+import { FOLLOW_UP_INSTRUCTIONS, FOLLOW_UP_REMINDER } from './followUps';
+import { givenLinksInstructions } from './givenLinks';
 
 /**
  * 챗봇 API의 설정. 서버 전용.
@@ -69,7 +70,7 @@ const NO_INFORMATION_INSTRUCTIONS = [
 ].join('\n');
 
 /**
- * 모델에 항상 먼저 주는 지시문을 만든다. 순서는 규칙, 연구실 정보, 후속 질문 규칙, 오늘 날짜다.
+ * 모델에 항상 먼저 주는 지시문을 만든다. 순서는 규칙, 연구실 정보, 후속 질문 규칙, 오늘 날짜, 이미 준 링크다.
  *
  *   1. 규칙: 넘겨받은 instructions.
  *   2. "# Lab information" 아래에 넘겨받은 연구실 정보.
@@ -79,20 +80,28 @@ const NO_INFORMATION_INSTRUCTIONS = [
  *      연구실 정보로 답할 수 있는 질문만 제안하게 하므로, 연구실 정보가 없을 때(대비용 지시문)는 붙이지 않는다.
  *   4. 오늘 날짜 한 줄 (한국 시간, todayLine). 붙이지 않으면 모델은 오늘이 며칠인지 모르거나,
  *      모델 API가 알려 주는 UTC 날짜를 써서 한국의 자정부터 오전 9시까지 하루 전 날짜를 말한다.
+ *   5. 이미 준 링크 (givenLinks.ts의 givenLinksInstructions): 이 대화의 지난 답변에 나온 페이지 주소의 목록과, 그것을 다시 적지 말라는 글.
+ *      같은 주제로 이어 물을 때 답변마다 같은 페이지 링크가 붙지 않게 한다. 지난 답변에 링크가 없었으면 (대화의 첫 질문 포함) 붙이지 않는다.
+ *      링크는 연구실 정보에 적힌 주소라서, 대비용 지시문에도 붙지 않는다.
+ *      후속 질문을 쓰는 동안에는 그 끝에 한 줄을 더 붙인다 (followUps.ts의 FOLLOW_UP_REMINDER): 질문 묶음을 빼먹지 않게 한다.
  *
  * 1~3은 요청마다 같은 글이라 모델 API의 프롬프트 캐시가 그대로 적용된다.
- * 하루에 한 번 바뀌는 날짜는 맨 뒤에 두어 그 앞부분의 캐시를 깨지 않는다.
+ * 하루에 한 번 바뀌는 날짜와 대화마다 다른 링크 목록은 맨 뒤에 두어 그 앞부분의 캐시를 깨지 않는다.
  *
  * @param now 지금 시각 (ms). 날짜를 정하는 데 쓴다. 넘기지 않으면 부르는 순간의 시각
+ * @param givenLinks 이 대화의 지난 답변에서 이미 준 페이지 주소 (givenLinks.ts의 givenLinks). 넘기지 않으면 없는 것으로 본다
  */
-export function buildSystemPrompt(parts: ChatPromptParts = {}, now: number = Date.now()): string {
+export function buildSystemPrompt(parts: ChatPromptParts = {}, now: number = Date.now(), givenLinks: readonly string[] = []): string {
   const instructions = parts.instructions?.trim();
   const labInformation = parts.labInformation?.trim();
   if (!instructions || !labInformation) {
     return [NO_INFORMATION_INSTRUCTIONS, '', todayLine(now)].join('\n');
   }
   const followUps = CHAT_FOLLOW_UPS.count > 0 ? [FOLLOW_UP_INSTRUCTIONS, ''] : [];
-  return [instructions, '', '# Lab information', labInformation, '', ...followUps, todayLine(now)].join('\n');
+  // 링크 목록 뒤에는 후속 질문 묶음을 잊지 말라는 한 줄을 덧붙인다 (후속 질문을 쓰는 동안에만).
+  const reminder = followUps.length > 0 ? [FOLLOW_UP_REMINDER] : [];
+  const given = givenLinks.length > 0 ? ['', givenLinksInstructions(givenLinks), ...reminder] : [];
+  return [instructions, '', '# Lab information', labInformation, '', ...followUps, todayLine(now), ...given].join('\n');
 }
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;

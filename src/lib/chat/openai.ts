@@ -55,18 +55,20 @@ export interface CompletionRequest {
  *
  * @param signal 방문자가 창을 닫거나 시간이 넘으면 끊는다. 끊으면 모델 쪽 생성도 멈춰 요금이 더 나가지 않는다.
  * @param prompt 지시문의 재료: 규칙과 확인된 연구실 정보
+ * @param givenLinks 이 대화의 지난 답변에서 이미 준 페이지 주소. 지시문 끝에 적어, 같은 링크를 다시 적지 않게 한다 (givenLinks.ts)
  */
 export function streamChatCompletion(
   config: ChatServerConfig,
   messages: ChatMessage[],
   signal: AbortSignal,
-  prompt: ChatPromptParts
+  prompt: ChatPromptParts,
+  givenLinks: readonly string[] = []
 ): Promise<ReadableStream<Uint8Array>> {
   return streamCompletion(
     config,
     {
       model: config.model,
-      messages: [{ role: 'system', content: buildSystemPrompt(prompt) }, ...messages],
+      messages: [{ role: 'system', content: buildSystemPrompt(prompt, Date.now(), givenLinks) }, ...messages],
       maxOutputTokens: MAX_OUTPUT_TOKENS,
       reasoningEffort: config.reasoningEffort,
     },

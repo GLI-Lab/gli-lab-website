@@ -11,6 +11,7 @@ import {
 } from './contract';
 import { issueAnswerToken, saveFeedback } from './feedback';
 import { answerOnly, readFollowUps, splitFollowUps, withFollowUps } from './followUps';
+import { givenLinks } from './givenLinks';
 import { newLogId, readPlace, recordAnswer, writeChatLog, type ChatLogEntry } from './log';
 import { streamChatCompletion, UpstreamError } from './openai';
 import { checkRateLimit } from './rateLimit';
@@ -43,6 +44,7 @@ export interface ChatHandlerOptions {
  * 답변 응답에는 그 답변을 가리키는 표를 실어 보낸다. 방문자가 평가를 누르면 위젯이 그 표를 돌려준다 (./feedback.ts).
  * 모델은 답변 끝에 이어서 물을 만한 질문도 적는다. 그 부분은 방문자에게 가기 전에 떼어 내고, 요청이 청했으면 답변 뒤에
  * 정해진 형식으로 덧붙인다 (./followUps.ts). 앞에서 나눈 대화와 겹치는 제안은 버린다.
+ * 지난 답변에서 이미 준 페이지 링크는 지시문에 적어, 모델이 같은 링크를 답변마다 되풀이하지 않게 한다 (./givenLinks.ts).
  *
  * 평가는 모델을 부르지 않는다. 그래서 API 키가 없어도 받고, 사용 한도에도 넣지 않는다.
  */
@@ -92,6 +94,8 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   const modelMessages = messages.map(withFollowUps);
   /** 이번 제안에서 뺄 글: 방문자가 이미 보낸 질문(이번 질문 포함)과 이미 제안했던 질문 */
   const alreadyRaised = messages.flatMap((message) => (message.role === 'user' ? [message.content] : message.followUps ?? []));
+  /** 지난 답변에서 이미 준 페이지 주소. 지시문 끝에 적어 준다. 주소로 치는 것은 지시문의 재료에 적힌 경로뿐이다 */
+  const alreadyLinked = givenLinks(messages, [options.prompt?.instructions, options.prompt?.labInformation]);
 
   /** 이 질문의 기록 id. 답변 응답에 실어 보내는 표(평가용)도 이 값으로 만든다. */
   const id = newLogId(at, visitor, conversation);
@@ -120,7 +124,7 @@ export async function handleChatRequest(request: Request, options: ChatHandlerOp
   try {
     // 방문자가 창을 닫으면(request.signal) 모델 호출도 끊는다.
     const signal = AbortSignal.any([request.signal, timeout]);
-    const upstream = await streamChatCompletion(config, modelMessages, signal, options.prompt ?? {});
+    const upstream = await streamChatCompletion(config, modelMessages, signal, options.prompt ?? {}, alreadyLinked);
     // 모델이 답변 끝에 적은 후속 질문 묶음을 떼어 낸다. 청한 요청에는 답변 뒤에 질문 목록이 덧붙는다.
     const visible = splitFollowUps(upstream, { send: followUps, avoid: alreadyRaised });
     const answer = recordAnswer(visible, signal, ({ text, firstAt }) => {
