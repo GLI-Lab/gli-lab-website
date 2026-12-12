@@ -20,6 +20,9 @@ import {
  * (`src/lib/chatReview.ts`). 그래서 여기에 넣는 것이 곧 모델 API로 나가는 것이다.
  *   - 맨 위에 요약(기간, 건수, 질문을 보낸 방법, 실패, 평가, 모델)과 읽는 법이 있어서, 파일만 넣어도 무엇인지 알 수 있다.
  *   - 날짜 → 대화 → 질문과 답변 순이고, 시간순이다 (오래된 것이 앞). 자정을 넘긴 대화는 시작한 날짜에 통째로 둔다.
+ *   - 질문마다 번호가 붙는다 ("질문 8"). 파일의 처음부터 끝까지 이어서 세고, 날짜나 대화가 바뀌어도 다시 1부터 세지 않는다.
+ *     검토하는 모델이 질문을 옮겨 적지 않고 이 번호로만 가리키게 하려고 붙인다 (검토 글이 짧아진다).
+ *     번호가 가리키는 기록은 ChatExport.order에 있다.
  *   - 질문 머리의 괄호에 시각, 보고 있던 페이지, 질문을 보낸 방법(직접 입력, 예시 질문, 후속 질문)을 적는다.
  *     보낸 방법은 관리자 화면이 질문 옆에 붙이는 표시와 같은 값이고 같은 이름이다 (SOURCE_LABEL). 그 값이 없는 기록에는 적지 않는다.
  *     챗봇이 스스로 제안한 질문(후속 질문)이나 사이트가 보여 준 질문(예시 질문)에 제대로 답했는지를 가려 볼 수 있게 넣는다.
@@ -38,6 +41,8 @@ export interface ChatExport {
   text: string;
   conversations: number;
   questions: number;
+  /** 글에 적힌 순서대로의 기록. order[0]이 "질문 1"이다 */
+  order: ChatLogEntry[];
 }
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -149,6 +154,7 @@ export function buildChatExport(
     '',
     '- 대화 하나는 방문자 한 명이 대화창에서 이어서 한 질문들이다. 챗봇은 같은 대화의 앞 질문과 답변을 함께 받아서 답한다.',
     '- "방문자 3"의 번호는 이 파일 안에서만 쓰는 번호다. 번호가 같으면 같은 방문자(같은 IP)다.',
+    '- "질문 8"의 번호는 이 파일 안에서만 쓰는 번호다. 날짜나 대화가 바뀌어도 처음부터 끝까지 이어서 센다.',
     '- "페이지"는 질문할 때 방문자가 보고 있던 사이트 경로다.',
     `- 질문 머리의 "${SOURCE_LABEL.typed}", "${SOURCE_LABEL.example}", "${SOURCE_LABEL.followUp}"은 방문자가 그 질문을 어떻게 보냈는지다. "${SOURCE_LABEL.typed}"은 방문자가 입력칸에 직접 적은 질문이다. "${SOURCE_LABEL.example}"은 대화창이 보여 주는 예시 질문 가운데 하나를 누른 것이고, 그 예시는 사이트 운영자가 적어 둔 것이다. "${SOURCE_LABEL.followUp}"은 챗봇이 앞 답변 뒤에 제안한 질문 버튼을 누른 것이라, 챗봇이 스스로 권한 질문이다. 아무것도 적혀 있지 않으면 알 수 없는 것이다 (이 표시를 남기기 전의 기록, 대화창을 거치지 않은 요청).`,
     `- 답변 머리의 대괄호는 그 답변에 일어난 일이다: [${STATUS_LABEL.upstream_error}], [${STATUS_LABEL.timeout}], [${STATUS_LABEL.empty}]은 답변을 만들지 못한 것이고, [${STATUS_LABEL.stopped}]은 방문자가 답변을 멈춘 것이다. [평가: ${RATING_LABEL.up}], [평가: ${RATING_LABEL.down}]은 방문자가 그 답변에 누른 평가다.`,
@@ -156,6 +162,8 @@ export function buildChatExport(
     '---',
   ];
 
+  /** 글에 적은 순서대로의 기록. 질문의 번호는 여기서의 순서다 */
+  const order: ChatLogEntry[] = [];
   let day = '';
   conversations.forEach((conversation, index) => {
     const first = conversation[0];
@@ -178,9 +186,10 @@ export function buildChatExport(
     );
 
     for (const entry of conversation) {
+      order.push(entry);
       lines.push(
         '',
-        `**질문** (${questionMarks(entry)})`,
+        `**질문 ${order.length}** (${questionMarks(entry)})`,
         '',
         entry.question.trim() || '(내용 없음)',
         '',
@@ -199,6 +208,7 @@ export function buildChatExport(
     text: `${lines.join('\n')}\n`,
     conversations: conversations.length,
     questions: sorted.length,
+    order,
   };
 }
 

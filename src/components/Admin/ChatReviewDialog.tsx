@@ -9,19 +9,29 @@ import {
   CHAT_REVIEW_KEEP,
   CHAT_REVIEW_PATH,
   CHAT_REVIEW_TRAILER_MARK,
+  chatReviewJudgedOf,
+  parseReviewRefs,
+  parseReviewVerdict,
+  SOURCE_LABEL,
+  toChatReviewJudged,
+  toChatReviewRecords,
   type ChatDataset,
   type ChatReview,
   type ChatReviewEnd,
   type ChatReviewModelOption,
+  type ChatReviewRecord,
   type ChatReviewRequest,
   type ChatReviewScope,
   type ChatReviewTrailer,
+  type ChatReviewVerdict,
+  type ChatReviewVerdictRow,
 } from '@/lib/chatAdminShared';
 
 /**
  * 대화 검토 창. 관리자 챗봇 화면의 "검토" 버튼이 연다 (`ChatLogAdmin.tsx`). 무엇을 검토하는지는 `src/lib/chatReview.ts`에 있다.
  *
- * 열면 그 범위(한 날짜, 또는 남아 있는 기록 전부)의 저장된 검토들을 읽어 가장 새것을 보여 준다 (서버 액션, Redis 명령 2개).
+ * 열면 그 범위(대화 하나, 한 날짜, 또는 남아 있는 기록 전부)의 저장된 검토들을 읽어 가장 새것을 보여 준다 (서버 액션, Redis 명령 2개).
+ * 범위가 달라도 창은 같다. 다른 것은 제목과 설명에 적는 범위의 이름(label)과 질문 수뿐이다.
  * 저장된 것이 없으면 무엇을 하는 기능인지 설명하고 "검토 시작"을 기다린다. 창을 여는 것만으로는 모델을 부르지 않는다.
  *
  * 검토는 쌓인다. 다시 검토해도 앞의 검토를 덮어쓰지 않고, 범위마다 CHAT_REVIEW_KEEP개까지 남는다 (넘으면 서버가 가장 오래된 것을 지운다).
@@ -43,19 +53,32 @@ import {
  *   - 스트림 끝의 결과(ChatReviewTrailer)가 오지 않았으면 서버가 저장하기 전에 끊긴 것이다. 받은 글은 보여 주되 저장되지 않았다고 알린다.
  *     저장되지 않은 검토는 이 창에만 있는 탭이고(테두리가 점선이다), 창을 닫으면 사라진다.
  *
- * 글은 모델이 정해진 형식으로 쓴다: "## "로 시작하는 줄이 구역 제목이고, ``` 로 감싼 부분이 그대로 붙여 넣을 글이다.
- * 이 둘을 따로 꾸미고(붙여 넣을 글에는 복사 버튼이 붙는다), 항목의 첫 줄에는 형광펜처럼 바탕색을 칠한다.
- * 항목의 첫 줄은 "1. …"처럼 번호로, 또는 "- …"처럼 줄표로 시작하는 줄이다 (규칙의 제목, 교수에게 묻는 질문,
- * 답이 약했던 방문자 질문 등). 긴 글에서 항목이 어디서 시작하는지가 한눈에 보이게 하기 위해서다.
+ * 글은 모델이 정해진 형식으로 쓴다 (세 구역: 한눈에 보기, 고칠 것, 질문별 판정). 창은 줄의 모양을 보고 꾸민다.
+ *   - "## "로 시작하는 줄은 구역 제목이다.
+ *   - "1. [규칙] …"처럼 번호로 시작하는 줄은 항목의 첫 줄이다. 형광펜처럼 바탕색을 칠해, 항목이 어디서 시작하는지가 한눈에 보이게 한다.
+ *   - ``` 로 감싼 부분은 그대로 붙여 넣을 글이다. 상자로 그리고 복사 버튼을 붙인다.
+ *   - "질문: 8, 11" 줄은 그 번호의 질문 상자들로 바꿔 그린다: 질문한 시각, 보낸 방법, 질문, 챗봇의 답(세 줄까지).
+ *     한 항목이 가리킨 질문이 셋을 넘으면 넷째부터는 접어 둔다 ("질문 7, 8 더 보기").
+ *   - "8 | 아쉬움 | 1, 3" 꼴의 판정 줄들은 표로 그린다.
+ * 모델은 글을 짧게 쓰려고 질문과 답을 옮겨 적지 않고 번호만 쓴다. 상자와 표에 보이는 질문과 답은 모델이 쓴 글이 아니라
+ * 서버가 기록에서 골라 검토와 함께 준 것이다 (ChatReview.records). 검토를 받는 동안에는 스트림 맨 앞의 머리(ChatReviewHead)에 든 것을 쓴다.
+ * 판정 표는 검토의 범위에 따라 다르게 그린다 (모델에게 어떤 질문을 적게 했는지가 다르다: ChatReview.judged).
+ *   - 대화 하나의 검토: 모델이 모든 질문에 판정을 적는다 (좋음도). 그 대화의 질문을 모두 그리고(좋음은 흐리게),
+ *     모델이 빠뜨린 질문은 좋음으로 채우지 않고 "판정 없음"으로 그린다.
+ *   - 날짜나 전체의 검토: 모델이 아쉬움이나 틀림인 질문만 적는다. 그 줄만 그린 뒤 "(나머지 N개) 좋음" 한 줄로 묶는다.
+ * 받는 중이거나 끝까지 오지 못한 글에서는 모델이 적은 줄만 그린다 (아직 적지 않은 질문을 좋음이라고 할 수 없다).
+ * "한눈에 보기"의 "개선필요: N / M"은 모델이 센 수 대신 판정 줄에서 센 수로 보여 준다 (withCountedNeeds): 표와 어긋나지 않게 한다.
+ *
  * 나머지는 글자 그대로 보여 준다. 모델이 형식을 벗어나도 글은 그대로 읽힌다 (꾸밈만 빠진다).
- * 모델이 쓴 글은 HTML로 해석하지 않는다 (React가 글자로만 그린다).
+ * 형식을 바꾸기 전에 저장된 검토(다섯 구역, 줄표로 시작하는 항목)도 그대로 읽힌다.
+ * 모델이 쓴 글과 기록의 글은 HTML로 해석하지 않는다 (React가 글자로만 그린다).
  */
 
 interface ChatReviewDialogProps {
   dataset: ChatDataset;
   /** 검토할 범위. 창은 열릴 때 한 번만 저장된 검토를 읽으므로, 다른 범위를 보려면 창을 새로 띄운다 (부르는 쪽이 key를 준다) */
   scope: ChatReviewScope;
-  /** 범위의 이름: "2026.12.05 (금)" 또는 "남아 있는 기록 전부" */
+  /** 범위의 이름: "2026.12.05 (금) 19:57:07 – 19:58:39 대화", "2026.12.05 (금)", 또는 "남아 있는 기록 전부" */
   label: string;
   /** 지금 그 범위에 남아 있는 질문 수. 검토한 뒤에 기록이 바뀌었는지 견줘 본다 */
   questions: number;
@@ -137,7 +160,7 @@ const CUT_NOTICE: Record<Exclude<ChatReviewEnd, 'complete'>, string> = {
 const EMPTY_NOTICE: Record<ChatReviewEnd, string> = {
   complete: '모델이 글을 한 글자도 내지 않고 끝냈습니다. 다시 시도해 보세요.',
   timeout:
-    '시간 제한 안에 글이 시작되지 않았습니다. 모델이 생각하는 데 시간을 다 쓴 것입니다. 추론을 더 낮게 고르거나, 하루치처럼 더 작은 범위를 검토해 보세요.',
+    '시간 제한 안에 글이 시작되지 않았습니다. 모델이 생각하는 데 시간을 다 쓴 것입니다. 추론을 더 낮게 고르거나, 하루치나 대화 하나처럼 더 작은 범위를 검토해 보세요.',
   length: '모델이 최대 출력 길이를 생각하는 데 다 써서 글이 나오지 않았습니다. 추론을 더 낮게 골라 보세요.',
   interrupted: '모델 서버와의 연결이 끊겨 글을 받지 못했습니다. 잠시 뒤에 다시 시도하세요.',
 };
@@ -155,17 +178,22 @@ const formatTabMoment = (at: number) => formatMoment(at).slice(5);
 
 const formatCount = (count: number) => count.toLocaleString('en-US');
 
-type Block = { type: 'heading' | 'item' | 'text' | 'code'; text: string };
+type Block =
+  | { type: 'heading' | 'item' | 'text' | 'code'; text: string }
+  /** "질문: 8, 11" 줄: 고칠 것의 근거가 된 질문들 */
+  | { type: 'refs'; numbers: number[] }
+  /** 이어진 판정 줄들 ("8 | 아쉬움 | 1, 3") */
+  | { type: 'verdicts'; rows: ChatReviewVerdictRow[] };
 
 /**
  * 항목의 첫 줄: "1. …"처럼 번호로, 또는 "- …"처럼 줄표로 시작한다. 검토 지시문(`src/lib/chatReview.ts`의
- * REVIEW_INSTRUCTIONS)이 항목을 이렇게 시작하게 한다. 모델이 다르게 쓰면 강조만 빠지고 글은 그대로 보인다.
+ * reviewInstructions)이 항목을 이렇게 시작하게 한다. 모델이 다르게 쓰면 강조만 빠지고 글은 그대로 보인다.
  */
 const ITEM_HEAD = /^(?:\d+\.|[-•])\s+\S/;
 
 /**
- * 검토 글을 구역 제목, 항목의 첫 줄, 붙여 넣을 글(코드 블록), 그 밖의 글로 나눈다.
- * 쓰는 중이라 닫히지 않은 코드 블록도 코드로 본다.
+ * 검토 글을 구역 제목, 항목의 첫 줄, 붙여 넣을 글(코드 블록), 질문을 가리키는 줄, 판정 줄들, 그 밖의 글로 나눈다.
+ * 쓰는 중이라 닫히지 않은 코드 블록도 코드로 본다. 뒤의 두 가지 줄은 서버와 같은 함수로 읽는다 (`src/lib/chatAdminShared.ts`).
  */
 function parseReview(text: string): Block[] {
   const blocks: Block[] = [];
@@ -180,7 +208,10 @@ function parseReview(text: string): Block[] {
   };
 
   for (const line of text.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
+    const fence = line.trimStart().startsWith('```');
+    const refs = inCode || fence ? null : parseReviewRefs(line);
+    const verdict = inCode || fence || refs ? null : parseReviewVerdict(line);
+    if (fence) {
       flush();
       inCode = !inCode;
     } else if (!inCode && line.startsWith('## ')) {
@@ -188,6 +219,15 @@ function parseReview(text: string): Block[] {
       // 쓰는 중이라 제목의 글자가 아직 오지 않았으면 빈 제목을 그리지 않는다
       const heading = line.slice(3).trim();
       if (heading) blocks.push({ type: 'heading', text: heading });
+    } else if (refs) {
+      flush();
+      blocks.push({ type: 'refs', numbers: refs });
+    } else if (verdict) {
+      flush();
+      // 이어진 판정 줄은 표 하나로 모은다 (사이에 빈 줄이 있어도 같은 표다)
+      const last = blocks[blocks.length - 1];
+      if (last?.type === 'verdicts') last.rows.push(verdict);
+      else blocks.push({ type: 'verdicts', rows: [verdict] });
     } else if (!inCode && ITEM_HEAD.test(line)) {
       flush();
       // 줄표는 뗀다 (바탕색이 항목의 시작을 알린다). 번호는 둔다: 다른 항목이 "위 1번의 답"처럼 가리킨다.
@@ -262,11 +302,231 @@ function CopyButton({ text, label, className }: { text: string; label: string; c
   );
 }
 
-function ReviewText({ text }: { text: string }) {
-  const blocks = useMemo(() => parseReview(text), [text]);
+/** 질문한 시각: "19:58:05". 여러 날의 기록을 검토한 것이면 날짜를 붙인다: "12.11 19:58:05" */
+function formatAsked(at: number, dated: boolean): string {
+  const clock = new Date(at + KST_OFFSET_MS).toISOString().slice(11, 19);
+  return dated ? `${koreaDay(at).slice(5).replace('-', '.')} ${clock}` : clock;
+}
+
+/**
+ * 판정 표에서 모델이 적지 않은 질문을 어떻게 그릴지.
+ *   every  검토한 질문을 모두 그린다. 적히지 않은 질문은 "판정 없음"이다: 모델이 모든 질문을 적게 되어 있었는데 빠뜨린 것이다 (대화 하나의 검토)
+ *   rest   모델이 적은 줄만 그리고, 나머지는 "(나머지 N개) 좋음" 한 줄로 묶는다 (날짜나 전체의 검토: 모델이 아쉬움과 틀림만 적는다)
+ *   none   모델이 적은 줄만 그린다 (받는 중이거나 끝까지 오지 못한 글: 적히지 않은 질문이 어떤지 알 수 없다)
+ */
+type VerdictFill = 'every' | 'rest' | 'none';
+
+/** 판정의 색: 좋음은 흐리게, 아쉬움은 노랑, 틀림은 빨강 */
+const VERDICT_STYLE: Record<ChatReviewVerdict, string> = {
+  좋음: 'text-gray-500',
+  아쉬움: 'rounded bg-amber-100 px-1.5 py-0.5 text-amber-900',
+  틀림: 'rounded bg-red-100 px-1.5 py-0.5 text-red-800',
+};
+/** 모델이 판정을 적지 않은 질문. 좋음과 헷갈리지 않게 점선 테두리를 두른다 */
+const VERDICT_MISSING_STYLE = 'rounded border border-dashed border-gray-300 px-1.5 py-0.5 text-gray-600';
+
+/** 글과 함께, 글이 번호로 가리키는 질문들을 어떻게 보여 줄지 */
+interface ReviewView {
+  /** 번호 → 질문과 답 */
+  records: Map<number, ChatReviewRecord>;
+  fill: VerdictFill;
+  /** 검토한 질문 수. fill이 'rest'일 때 나머지를 센다 */
+  total: number;
+  /** 시각 앞에 날짜도 적을지 (여러 날의 기록을 검토한 경우) */
+  dated: boolean;
+}
+
+/**
+ * 질문 상자 하나: 질문한 시각, 보낸 방법, 질문, 챗봇의 답. 모델은 번호만 썼고, 질문과 답은 기록에서 온 것이다.
+ * 그 번호의 기록이 없으면(머리가 비어 온 큰 검토를 받는 중, 모델이 없는 번호를 씀) 번호만 적는다.
+ */
+function QuestionRef({ number, view }: { number: number; view: ReviewView }) {
+  const record = view.records.get(number);
+  if (!record) return <p className="text-gray-600">질문 {number}</p>;
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-3 py-2">
+      <p className="text-[13px] text-gray-500 md:text-[14px]">
+        질문 {number} · <span className="tabular-nums">{formatAsked(record.at, view.dated)}</span>
+        {record.source && ` · ${SOURCE_LABEL[record.source]}`}
+      </p>
+      <p className="mt-0.5 whitespace-pre-wrap break-words font-medium text-gray-900">{record.question || '(내용 없음)'}</p>
+      {/* 챗봇의 답은 세 줄까지만 보인다. 전체는 관리자 화면의 기록에 있다 */}
+      <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words border-l-2 border-gray-200 pl-2 text-gray-600">
+        {record.answer || '(답변 없음)'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 한 항목이 가리킨 질문 가운데 바로 보여 주는 개수. 그보다 많으면 나머지는 접어 둔다 ("질문 7, 8 더 보기").
+ * 질문 상자가 길게 이어지면 그 아래의 "문제"와 붙여 넣을 글이 멀어져서다 (실제 모델로 해 보니 한 항목이 질문 여섯을 가리키기도 했다).
+ */
+const REFS_SHOWN = 3;
+
+/** "질문: 8, 11" 줄의 자리에 그리는 질문 상자들 */
+function QuestionRefs({ numbers, view }: { numbers: number[]; view: ReviewView }) {
+  const folded = numbers.slice(REFS_SHOWN);
+  return (
+    <div className="my-2 space-y-1.5">
+      {numbers.slice(0, REFS_SHOWN).map((number) => (
+        <QuestionRef key={number} number={number} view={view} />
+      ))}
+      {folded.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-[13px] text-gray-600 hover:text-gray-900 md:text-[14px]">
+            질문 {folded.join(', ')} 더 보기
+          </summary>
+          <div className="mt-1.5 space-y-1.5">
+            {folded.map((number) => (
+              <QuestionRef key={number} number={number} view={view} />
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const VERDICT_CELL = 'px-2.5 py-1.5';
+/** 시각 칸은 좁은 화면(md 미만)에서 숨긴다: 질문 칸이 좁아져 질문이 여러 줄로 접히지 않게 한다 */
+const VERDICT_TIME_CELL = `hidden whitespace-nowrap tabular-nums md:table-cell ${VERDICT_CELL}`;
+
+/** 판정 줄들을 표로 그린다. 질문 칸은 기록에서 채운다 */
+function VerdictTable({ rows, view }: { rows: ChatReviewVerdictRow[]; view: ReviewView }) {
+  // 모델이 같은 질문을 두 번 적었으면 뒤의 것을 쓴다
+  const written = new Map(rows.map((row) => [row.number, row]));
+  const numbers =
+    view.fill === 'every'
+      ? // 기록에 없는 번호를 모델이 적었어도 버리지 않고 그린다
+        [...new Set([...view.records.keys(), ...written.keys()])].sort((a, b) => a - b)
+      : [...written.keys()].filter((number) => view.fill === 'none' || written.get(number)?.verdict !== '좋음');
+  const rest = view.fill === 'rest' ? view.total - numbers.length : 0;
+
+  return (
+    <div className="my-2 overflow-hidden rounded-md border border-gray-200">
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="bg-gray-50 text-[13px] text-gray-600 md:text-[14px]">
+            <th className={`whitespace-nowrap text-right font-medium ${VERDICT_CELL}`}>#</th>
+            <th className={`font-medium ${VERDICT_TIME_CELL}`}>시각</th>
+            <th className={`w-full font-medium ${VERDICT_CELL}`}>질문</th>
+            <th className={`whitespace-nowrap font-medium ${VERDICT_CELL}`}>판정</th>
+            <th className={`whitespace-nowrap font-medium ${VERDICT_CELL}`}>고칠 것</th>
+          </tr>
+        </thead>
+        <tbody>
+          {numbers.map((number) => {
+            const record = view.records.get(number);
+            const row = written.get(number);
+            // 줄이 없는 것은 모든 질문을 그릴 때(fill이 'every')뿐이다: 모델이 그 질문을 빠뜨렸다
+            const verdict = row?.verdict;
+            const strong = verdict === '아쉬움' || verdict === '틀림';
+            return (
+              // 좋음인 줄은 흐리게 두어, 고칠 것이 있는 줄이 먼저 눈에 들어오게 한다
+              <tr key={number} className={`border-t border-gray-100 align-top ${strong ? 'text-gray-900' : 'text-gray-500'}`}>
+                <td className={`whitespace-nowrap text-right tabular-nums ${VERDICT_CELL}`}>{number}</td>
+                <td className={VERDICT_TIME_CELL}>{record ? formatAsked(record.at, view.dated) : ''}</td>
+                <td className={VERDICT_CELL}>
+                  {/* 긴 질문은 두 줄까지만 보인다 (전체는 위 "고칠 것"의 질문 상자와 관리자 화면의 기록에 있다) */}
+                  <span className="line-clamp-2 break-words">{record?.question ?? ''}</span>
+                </td>
+                <td className={`whitespace-nowrap ${VERDICT_CELL}`}>
+                  {verdict ? <span className={VERDICT_STYLE[verdict]}>{verdict}</span> : <span className={VERDICT_MISSING_STYLE}>판정 없음</span>}
+                </td>
+                <td className={`whitespace-nowrap tabular-nums ${VERDICT_CELL}`}>{row?.fixes ?? ''}</td>
+              </tr>
+            );
+          })}
+          {rest > 0 && (
+            <tr className="border-t border-gray-100 align-top text-gray-500">
+              <td className={VERDICT_CELL} />
+              <td className={VERDICT_TIME_CELL} />
+              <td className={VERDICT_CELL}>(나머지 {formatCount(rest)}개)</td>
+              <td className={`whitespace-nowrap ${VERDICT_CELL}`}>
+                <span className={VERDICT_STYLE.좋음}>좋음</span>
+              </td>
+              <td className={VERDICT_CELL} />
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 판정 구역의 제목. 검토 지시문(`src/lib/chatReview.ts`의 reviewInstructions)이 이 제목을 쓰게 한다 */
+const VERDICT_HEADING = '질문별 판정';
+
+/**
+ * 모델이 "한눈에 보기"에 적은 "개선필요: N / M"의 수를, 판정 줄에서 센 수와 검토한 질문 수로 바꾼다.
+ * 모델이 센 N은 아래 판정 줄의 수와 어긋날 때가 있다 (실제 모델로 해 본 네 번 가운데 한 번: 9라고 쓰고 8줄을 적음).
+ * 화면의 표가 기준이므로 표와 같은 수를 보여 준다. 모델이 그 줄을 쓰지 않았으면 새로 넣지는 않는다.
+ * 받는 중이거나 끝까지 오지 못한 글(fill이 'none')과, 판정 구역이 없는 글(예전 형식)은 그대로 둔다.
+ */
+function withCountedNeeds(text: string, view: ReviewView): string {
+  if (view.fill === 'none') return text;
+  const verdicts = new Map<number, ChatReviewVerdict>();
+  let judged = false;
+  let inCode = false;
+  for (const line of text.split('\n')) {
+    if (line.trimStart().startsWith('```')) inCode = !inCode;
+    else if (!inCode) {
+      if (line.startsWith('## ') && line.slice(3).trim() === VERDICT_HEADING) judged = true;
+      const row = parseReviewVerdict(line);
+      if (row) verdicts.set(row.number, row.verdict);
+    }
+  }
+  if (!judged) return text;
+  const needs = [...verdicts.values()].filter((verdict) => verdict !== '좋음').length;
+  // 첫 줄만 바꾼다: 그 줄은 글의 맨 앞 구역에 있다
+  return text.replace(/^개선필요\s*:\s*\d+\s*\/\s*\d+[ \t]*$/m, `개선필요: ${needs} / ${view.total}`);
+}
+
+/**
+ * "전체 복사"로 복사할 글. 모델이 쓴 글에는 질문이 번호로만 있어서 다른 곳에 붙이면 무슨 질문인지 알 수 없다.
+ * 그래서 화면에 보이는 것처럼, 번호가 있던 자리에 질문과 챗봇의 답을 채워 넣는다. 기록이 없는 번호의 줄은 그대로 둔다.
+ * "개선필요"의 수도 화면과 같게 바로잡는다 (withCountedNeeds).
+ */
+function expandReviewText(text: string, view: ReviewView): string {
+  const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
+  let inCode = false;
+  return withCountedNeeds(text, view)
+    .split('\n')
+    .map((line) => {
+      if (line.trimStart().startsWith('```')) {
+        inCode = !inCode;
+        return line;
+      }
+      if (inCode) return line;
+      const refs = parseReviewRefs(line);
+      if (refs) {
+        return refs
+          .map((number) => {
+            const record = view.records.get(number);
+            if (!record) return `질문 ${number}`;
+            const marks = [formatAsked(record.at, view.dated), record.source && SOURCE_LABEL[record.source]].filter(Boolean).join(' · ');
+            return `질문 ${number} (${marks}): ${oneLine(record.question)}\n챗봇의 답: ${oneLine(record.answer) || '(답변 없음)'}`;
+          })
+          .join('\n');
+      }
+      const row = parseReviewVerdict(line);
+      const record = row && view.records.get(row.number);
+      if (row && record) {
+        return [row.number, formatAsked(record.at, view.dated), oneLine(record.question), row.verdict, row.fixes || '-'].join(' | ');
+      }
+      return line;
+    })
+    .join('\n');
+}
+
+function ReviewText({ text, view }: { text: string; view: ReviewView }) {
+  const blocks = useMemo(() => parseReview(withCountedNeeds(text, view)), [text, view]);
   return (
     <div>
       {blocks.map((block, index) => {
+        if (block.type === 'refs') return <QuestionRefs key={index} numbers={block.numbers} view={view} />;
+        if (block.type === 'verdicts') return <VerdictTable key={index} rows={block.rows} view={view} />;
         if (block.type === 'heading') {
           return (
             <h3 key={index} className="mt-6 mb-2 border-b border-gray-200 pb-1 text-[16px] font-medium first:mt-0">
@@ -325,12 +585,25 @@ function parseTrailer(raw: string | undefined): ChatReviewTrailer | null {
       conversations: typeof value.conversations === 'number' ? value.conversations : 0,
       questions: typeof value.questions === 'number' ? value.questions : 0,
       end: value.end,
+      records: toChatReviewRecords(value.records),
+      judged: toChatReviewJudged(value.judged),
       saved: value.saved === true,
     };
   } catch {
     return null;
   }
 }
+
+/** 스트림 맨 앞에 온 머리에서 질문과 답의 목록을 읽는다. 형식이 다르면 빈 목록 (그때는 번호만 보인다) */
+function parseHeadRecords(raw: string): ChatReviewRecord[] {
+  try {
+    return toChatReviewRecords((JSON.parse(raw) as { records?: unknown } | null)?.records);
+  } catch {
+    return [];
+  }
+}
+
+const toRecordMap = (records: ChatReviewRecord[]) => new Map(records.map((record) => [record.number, record]));
 
 export function ChatReviewDialog({ dataset, scope, label, questions, models, defaultModel, onClose }: ChatReviewDialogProps) {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -340,8 +613,9 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
   const [reviews, setReviews] = useState<ShownReview[]>([]);
   /** 고른 탭: 검토의 id, 또는 받고 있는 검토(LIVE_TAB). 그런 탭이 없으면 맨 앞의 탭을 보여 준다 (아래 shownId) */
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  /** 지금 받고 있는 글 */
+  /** 지금 받고 있는 글과, 그 글이 번호로 가리킬 질문들 (스트림의 머리에서 온다) */
   const [live, setLive] = useState('');
+  const [liveRecords, setLiveRecords] = useState<ChatReviewRecord[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   /** "검토 삭제"를 눌러 한 번 더 묻고 있는지, 지우는 요청을 보내고 기다리는 중인지 */
@@ -455,10 +729,13 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
     setPanelTurn((turn) => turn + 1);
     setConfirming(false);
     setLive('');
+    setLiveRecords([]);
     setProblem(null);
     setNote(null);
 
     let received = '';
+    /** 스트림의 머리에서 읽은 질문들. 머리가 다 오기 전에는 null */
+    let headRecords: ChatReviewRecord[] | null = null;
     try {
       const response = await fetch(CHAT_REVIEW_PATH, {
         method: 'POST',
@@ -489,11 +766,19 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
         const { value, done } = await reader.read();
         if (done) break;
         received += decoder.decode(value, { stream: true });
-        setLive(received.split(CHAT_REVIEW_TRAILER_MARK)[0]);
+        // 스트림은 머리, 글, 결과의 순서다. 머리가 다 와야(첫 구분 글자) 글이 시작된다.
+        const parts = received.split(CHAT_REVIEW_TRAILER_MARK);
+        if (parts.length >= 2) {
+          if (headRecords == null) {
+            headRecords = parseHeadRecords(parts[0]);
+            setLiveRecords(headRecords);
+          }
+          setLive(parts[1]);
+        }
       }
       received += decoder.decode();
 
-      const [text, rawTrailer] = received.split(CHAT_REVIEW_TRAILER_MARK);
+      const [, text = '', rawTrailer] = received.split(CHAT_REVIEW_TRAILER_MARK);
       const trailer = parseTrailer(rawTrailer);
       if (!trailer) {
         // 결과가 오지 않았다: 서버가 저장하기 전에 멈췄거나 연결이 끊겼다.
@@ -511,6 +796,8 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
             conversations: 0,
             questions,
             end: 'interrupted',
+            records: headRecords ?? [],
+            judged: chatReviewJudgedOf(scope, questions),
             text,
             unsaved: true,
           });
@@ -550,6 +837,7 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
       // 남은 검토가 없으면 전에 보던 검토가 다시 나온다. 위쪽의 알림이 보이게 맨 위로 올린다.
       if (added == null) setPanelTurn((turn) => turn + 1);
       setLive('');
+      setLiveRecords([]);
       setPhase('ready');
     }
   };
@@ -611,6 +899,27 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
 
   const changed = review != null && !review.unsaved && review.questions !== questions;
   const showTabs = tabIds.length >= 2;
+
+  /** 전체 검토는 여러 날의 기록이라, 질문한 시각에 날짜를 붙인다 */
+  const dated = scope.type === 'all';
+  const liveView = useMemo(
+    (): ReviewView => ({ records: toRecordMap(liveRecords), fill: 'none', total: 0, dated }),
+    [liveRecords, dated]
+  );
+  /**
+   * 보고 있는 검토를 그리는 방법. 판정 표에 모든 질문을 그리는 것은, 모델에게 모든 질문을 적게 했고(대화 하나의 검토)
+   * 그 질문이 모두 함께 저장되어 있을 때다.
+   */
+  const reviewView = useMemo((): ReviewView | null => {
+    if (!review) return null;
+    const fill: VerdictFill =
+      review.end !== 'complete'
+        ? 'none'
+        : review.judged === 'every' && review.questions > 0 && review.records.length === review.questions
+          ? 'every'
+          : 'rest';
+    return { records: toRecordMap(review.records), fill, total: review.questions, dated };
+  }, [review, dated]);
 
   return (
     <div
@@ -747,7 +1056,7 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
           {showingLive ? (
             live ? (
               <>
-                <ReviewText text={live} />
+                <ReviewText text={live} view={liveView} />
                 <p className="mt-2 text-[13px] md:text-[14px] text-gray-500">쓰는 중…</p>
               </>
             ) : (
@@ -764,7 +1073,7 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
                   다시 검토하면 지금 기록으로 새 검토를 씁니다.
                 </p>
               )}
-              <ReviewText text={review.text} />
+              {reviewView && <ReviewText text={review.text} view={reviewView} />}
             </>
           ) : phase === 'ready' ? (
             option ? (
@@ -774,9 +1083,21 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
                   챗봇이 이 연구실에 맞게 더 잘 답하려면 chat.yaml에 무엇을 넣으면 좋을지 받아 봅니다.
                 </p>
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-gray-700">
-                  <li>지금 넣을 수 있는 규칙: 새로운 사실 없이 넣을 수 있는 것. 붙여 넣을 문장까지 옵니다.</li>
                   <li>
-                    답을 주셔야 넣을 수 있는 내용: 연구실만 아는 사실이 필요한 것. 질문과, 골라서 그대로 붙여 넣을 답의 후보들이 옵니다.
+                    고칠 것: 항목마다 꼬리표가 붙습니다. [규칙]은 새로운 사실 없이 넣을 수 있는 것이고, 붙여 넣을 문장과 넣을 곳(끝에 추가인지, 어느 규칙과 교체인지)이 옵니다.
+                    [답변필요]는 연구실만 아는 사실이 필요한 것이고, 골라서 그대로 붙여 넣을 답의 후보가 두 개까지 옵니다.
+                    [자료연결]은 사이트의 다른 자료를 챗봇에 이어 주면 되는 것입니다.
+                  </li>
+                  <li>
+                    질문별 판정:{' '}
+                    {chatReviewJudgedOf(scope, questions) === 'every'
+                      ? '질문마다 판정(좋음, 아쉬움, 틀림)과, 그 질문을 고치는 항목의 번호가 표로 옵니다.'
+                      : '잘 답하지 못한 질문(아쉬움, 틀림)과, 그 질문을 고치는 항목의 번호가 표로 옵니다. 나머지 질문은 좋음으로 묶어 보여 줍니다.'}{' '}
+                    모델은 질문을 번호로만 적고, 질문과 챗봇의 답은 이 창이 기록에서 채워 보여 줍니다.
+                  </li>
+                  <li>
+                    판정의 기준: 틀린 말은 없지만 방문자에게 모자랐거나 걸리는 데가 있던 답이 아쉬움이고, 사실을 틀리게 전했거나
+                    지어낸 답이 틀림입니다. 망설여지는 답은 아쉬움으로 옵니다 (직접 한 번 더 보시라는 뜻입니다).
                   </li>
                 </ul>
               </>
@@ -826,7 +1147,9 @@ export function ChatReviewDialog({ dataset, scope, label, questions, models, def
           )}
           <div className="ml-auto flex items-center gap-2">
             {/* key: 탭을 바꾸면 "복사됨" 같은 앞 탭의 결과 표시가 남지 않게 한다 */}
-            {review && <CopyButton key={review.id} text={review.text} label="전체 복사" className={BUTTON_PLAIN} />}
+            {review && reviewView && (
+              <CopyButton key={review.id} text={expandReviewText(review.text, reviewView)} label="전체 복사" className={BUTTON_PLAIN} />
+            )}
             {running ? (
               <button type="button" className={BUTTON_PLAIN} onClick={stop}>
                 중지

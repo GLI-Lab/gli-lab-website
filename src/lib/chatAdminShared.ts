@@ -118,13 +118,21 @@ export type ChatExportResult = { ok: true; message: string; filename: string; te
  * chat.yaml에 무엇을 더해야 하는지 받아 보는 기능이다. 아래는 서버와 화면이 함께 쓰는 형식이다.
  */
 
-/** 검토할 범위: 한 날짜의 대화, 또는 남아 있는 대화 전부 */
-export type ChatReviewScope = { type: 'day'; day: string } | { type: 'all' };
+/**
+ * 검토할 범위: 대화 하나, 한 날짜의 대화, 또는 남아 있는 대화 전부.
+ *
+ * 대화 하나는 그 날짜(day)와, 그 대화에 속한 질문 하나의 기록 id(entry)로 가리킨다. 화면은 대화의 첫 질문을 보낸다.
+ * 서버는 그 기록을 찾아, 그날의 기록 가운데 같은 대화(conversationKeyOf)인 것을 모두 검토한다 (화면이 걸러 보는 중이어도 대화 전체다).
+ * 관리자 화면은 날짜별로 기록을 읽으므로, 자정을 넘긴 대화는 날짜마다 따로 있는 대화로 다룬다.
+ */
+export type ChatReviewScope = { type: 'conversation'; day: string; entry: string } | { type: 'day'; day: string } | { type: 'all' };
 
 export function isChatReviewScope(value: unknown): value is ChatReviewScope {
   if (!value || typeof value !== 'object') return false;
-  const scope = value as { type?: unknown; day?: unknown };
-  return scope.type === 'all' || (scope.type === 'day' && isLogDay(scope.day));
+  const scope = value as { type?: unknown; day?: unknown; entry?: unknown };
+  if (scope.type === 'all') return true;
+  if (scope.type === 'day') return isLogDay(scope.day);
+  return scope.type === 'conversation' && isLogDay(scope.day) && isLogEntryId(scope.entry);
 }
 
 /** 검토 창에서 고를 수 있는 모델 하나. 목록은 서버가 정한다 (`src/lib/chatReview.ts`의 readChatReviewConfig) */
@@ -146,8 +154,8 @@ export interface ChatReviewModelOption {
 export type ChatReviewEnd = 'complete' | 'timeout' | 'length' | 'interrupted';
 
 /**
- * 범위(한 날짜, 또는 전체)마다 저장해 두는 검토의 최대 개수. 다시 검토하면 덮어쓰지 않고 쌓이고,
- * 이 개수를 넘으면 가장 오래된 것부터 지운다. 검토 하나가 수십 KB라서 끝없이 쌓이게 두지 않는다.
+ * 범위(대화 하나, 한 날짜, 또는 전체)마다 저장해 두는 검토의 최대 개수. 다시 검토하면 덮어쓰지 않고 쌓이고,
+ * 이 개수를 넘으면 가장 오래된 것부터 지운다. 검토 하나가 몇 KB이고 길면 160KB쯤이라(글과, 글이 가리킨 질문과 답) 끝없이 쌓이게 두지 않는다.
  */
 export const CHAT_REVIEW_KEEP = 5;
 
@@ -160,6 +168,132 @@ export const CHAT_REVIEW_LEGACY_ID = 'legacy';
 /** 검토의 id 형식인지: 저장한 시각(ms)을 36진수로 적은 것, 또는 CHAT_REVIEW_LEGACY_ID */
 export function isChatReviewId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-z]{1,12}$/.test(value);
+}
+
+/**
+ * 검토 글이 번호로 가리키는 질문 하나와 챗봇의 답.
+ * 모델은 질문과 답을 옮겨 적지 않고 번호만 쓴다 ("질문: 8"). 화면이 이것으로 그 자리에 질문과 답을 보여 준다.
+ * 번호는 모델에 보낸 대화 기록에서 그 질문에 붙은 번호다 (`src/lib/chatExport.ts`의 "질문 8").
+ * 기록 id, 방문자, 위치는 들어 있지 않다.
+ */
+export interface ChatReviewRecord {
+  number: number;
+  /** 질문한 시각 (ms) */
+  at: number;
+  source?: ChatQuestionSource;
+  /** 질문과 챗봇의 답. 길면 앞부분만 있고 끝에 "…"가 붙는다 (CHAT_REVIEW_QUESTION_MAX, CHAT_REVIEW_ANSWER_MAX) */
+  question: string;
+  answer: string;
+}
+
+/** 검토 하나에 함께 두는 질문과 답의 최대 개수와, 하나의 최대 길이(글자). 검토가 저장소에서 차지하는 크기를 묶어 둔다 */
+export const CHAT_REVIEW_RECORDS_MAX = 100;
+export const CHAT_REVIEW_QUESTION_MAX = 200;
+export const CHAT_REVIEW_ANSWER_MAX = 300;
+
+/** 저장소나 스트림에서 읽은 값을 질문 목록으로 바꾼다. 형식이 다른 것은 뺀다 (이 목록이 없던 때의 검토는 빈 배열이 된다) */
+export function toChatReviewRecords(value: unknown): ChatReviewRecord[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): ChatReviewRecord[] => {
+    if (!item || typeof item !== 'object') return [];
+    const raw = item as Record<string, unknown>;
+    if (!Number.isInteger(raw.number) || (raw.number as number) < 1 || typeof raw.at !== 'number') return [];
+    if (typeof raw.question !== 'string' || typeof raw.answer !== 'string') return [];
+    const source = typeof raw.source === 'string' && raw.source in SOURCE_LABEL ? (raw.source as ChatQuestionSource) : undefined;
+    return [{ number: raw.number as number, at: raw.at, ...(source ? { source } : {}), question: raw.question, answer: raw.answer }];
+  });
+}
+
+/**
+ * 검토 글에서 질문을 번호로 가리키는 두 가지 줄. 모델이 이렇게 쓰도록 검토 지시문이 정해 두었다
+ * (`src/lib/chatReview.ts`의 reviewInstructions). 서버와 화면이 아래 함수들로 똑같이 읽는다:
+ * 서버는 글이 가리킨 질문을 골라 검토와 함께 저장하고, 화면은 그 줄을 질문 상자와 표로 바꿔 그린다.
+ *   "질문: 8, 11"        고칠 것의 근거가 된 질문들 (parseReviewRefs)
+ *   "8 | 아쉬움 | 1, 3"  질문별 판정의 한 줄: 질문 번호 | 판정 | 그 질문을 고치는 항목의 번호들 (parseReviewVerdict)
+ * 모델이 조금 다르게 써도 읽는다: "질문 8", "8번", 표처럼 양 끝에 붙인 "|".
+ */
+const QUESTION_NUMBER = /^(?:질문\s*)?(\d{1,5})\s*번?$/;
+
+/** "질문: 8, 11" 줄이면 그 번호들 (겹치는 것은 하나로). 그런 줄이 아니면 null */
+export function parseReviewRefs(line: string): number[] | null {
+  const match = /^질문\s*:\s*(.+?)\s*\.?$/.exec(line.trim());
+  if (!match) return null;
+  const numbers: number[] = [];
+  for (const part of match[1].split(/\s*,\s*/)) {
+    const number = QUESTION_NUMBER.exec(part);
+    if (!number) return null;
+    numbers.push(Number(number[1]));
+  }
+  return [...new Set(numbers)];
+}
+
+/**
+ * 질문 하나에 대한 판정. 방문자가 그 답으로 물은 것을 온전히, 걸림 없이 알게 되었는지로 가른다
+ * (기준의 글은 `src/lib/chatReview.ts`의 VERDICT_CRITERIA).
+ *   좋음    물은 것에 맞게, 모자람 없이 답했다. 방문자에게 걸리지 않는 흠(말투 등)만 있는 답도 좋음이다
+ *   아쉬움  틀린 말은 없지만 방문자에게 모자랐거나 걸리는 데가 있었다. 망설여지면 아쉬움으로 둔다
+ *   틀림    연구실에 대해 사실을 틀리게 전했거나 지시문에 없는 것을 지어냈다
+ */
+export type ChatReviewVerdict = '좋음' | '아쉬움' | '틀림';
+
+/**
+ * 모델에게 "질문별 판정"에 어떤 질문을 적게 했는지.
+ *   every  모든 질문 (대화 하나의 검토). 좋음도 모델이 직접 적는다. 그래서 적히지 않은 질문은 좋음이 아니라 모델이 빠뜨린 것이다
+ *   needs  아쉬움이나 틀림인 질문만 (날짜나 전체의 검토). 적히지 않은 질문은 좋음이다
+ */
+export type ChatReviewJudged = 'every' | 'needs';
+
+/**
+ * 그 범위의 검토에서 모델에게 어떤 질문을 적게 할지.
+ * 대화 하나는 질문이 많지 않아 모두 적게 한다: 모델이 좋다고 본 질문과 빠뜨린 질문이 표에서 구별된다.
+ * 날짜나 전체는 질문이 수백 건일 수 있어, 글이 길어지지 않게 잘 답하지 못한 질문만 적게 한다.
+ * 대화 하나여도 질문이 CHAT_REVIEW_RECORDS_MAX개를 넘으면 뒤쪽으로 한다: 화면이 그 질문을 모두 그릴 수 없다.
+ */
+export function chatReviewJudgedOf(scope: ChatReviewScope, questions: number): ChatReviewJudged {
+  return scope.type === 'conversation' && questions <= CHAT_REVIEW_RECORDS_MAX ? 'every' : 'needs';
+}
+
+/** 저장소나 스트림에서 읽은 값을 ChatReviewJudged로 바꾼다. 이 값을 두기 전의 검토는 needs다 */
+export function toChatReviewJudged(value: unknown): ChatReviewJudged {
+  return value === 'every' ? 'every' : 'needs';
+}
+
+export interface ChatReviewVerdictRow {
+  number: number;
+  verdict: ChatReviewVerdict;
+  /** 그 질문을 고치는 항목의 번호들: "1, 3". 없으면 빈 문자열 */
+  fixes: string;
+}
+
+/** "8 | 아쉬움 | 1, 3" 줄이면 그 내용. 그런 줄이 아니면 null */
+export function parseReviewVerdict(line: string): ChatReviewVerdictRow | null {
+  const match = /^\|?\s*(?:질문\s*)?(\d{1,5})\s*번?\s*\|\s*(좋음|아쉬움|틀림)\s*(?:\|\s*(.*?)\s*)?\|?$/.exec(line.trim());
+  if (!match) return null;
+  const fixes = match[3] ?? '';
+  return { number: Number(match[1]), verdict: match[2] as ChatReviewVerdict, fixes: /^(?:-|–|—|없음)?$/.test(fixes) ? '' : fixes };
+}
+
+/**
+ * 검토 글이 번호로 가리킨 질문들 (겹치지 않게). 고칠 것의 근거로 든 질문이 앞이고, 판정 줄에만 나온 질문이 뒤다:
+ * 함께 저장할 수 있는 개수에 한도가 있어서(CHAT_REVIEW_RECORDS_MAX) 더 자세히 다룬 것부터 둔다.
+ * 코드 블록(``` 로 감싼, 그대로 붙여 넣을 글) 안은 보지 않는다.
+ */
+export function reviewQuestionNumbers(text: string): number[] {
+  const cited: number[] = [];
+  const judged: number[] = [];
+  let inCode = false;
+  for (const line of text.split('\n')) {
+    if (line.trimStart().startsWith('```')) inCode = !inCode;
+    else if (!inCode) {
+      const refs = parseReviewRefs(line);
+      if (refs) cited.push(...refs);
+      else {
+        const row = parseReviewVerdict(line);
+        if (row) judged.push(row.number);
+      }
+    }
+  }
+  return [...new Set([...cited, ...judged])];
 }
 
 /** 검토 한 번에 대한 정보 (글은 빼고) */
@@ -175,6 +309,14 @@ export interface ChatReviewInfo {
   conversations: number;
   questions: number;
   end: ChatReviewEnd;
+  /**
+   * 검토 글이 번호로 가리키는 질문과 답. 화면이 글의 "질문: 8" 줄과 판정 표를 이것으로 채운다.
+   * 대화 하나의 검토면 그 대화의 질문 전부이고 (판정 표에 모든 질문을 그린다), 날짜나 전체의 검토면 글이 가리킨 질문만이다.
+   * CHAT_REVIEW_RECORDS_MAX개까지 둔다. 이 목록을 두기 전의 검토는 빈 배열이다.
+   */
+  records: ChatReviewRecord[];
+  /** 모델에게 판정 줄을 어떤 질문에 적게 했는지. 화면이 적히지 않은 질문을 어떻게 그릴지 정하는 데 쓴다 */
+  judged: ChatReviewJudged;
 }
 
 /** 저장해 두는 검토 하나 */
@@ -199,11 +341,21 @@ export interface ChatReviewRequest {
 }
 
 /**
- * 검토 응답은 글자가 순서대로 오는 스트림이고, 맨 끝에 이 글자 하나와 결과(ChatReviewTrailer, JSON)가 붙는다.
- * 모델이 쓰는 글에는 나오지 않는 제어 문자(U+001E, 기록 구분자)라서 글과 섞이지 않는다.
- * 이것이 오지 않고 스트림이 끝났으면 도중에 끊긴 것이다 (서버가 멈췄거나 연결이 끊김).
+ * 검토 응답은 글자가 순서대로 오는 스트림이고, 이 글자로 세 부분이 나뉜다:
+ *   머리(ChatReviewHead, JSON) + 이 글자 + 검토 글 + 이 글자 + 결과(ChatReviewTrailer, JSON)
+ * 모델이 쓰는 글에는 나오지 않는 제어 문자(U+001E, 기록 구분자)라서 글과 섞이지 않는다 (JSON 안에서는 \u001e로 적힌다).
+ * 결과가 오지 않고 스트림이 끝났으면 도중에 끊긴 것이다 (서버가 멈췄거나 연결이 끊김).
  */
 export const CHAT_REVIEW_TRAILER_MARK = '\u001e';
+
+/**
+ * 스트림 맨 앞에 오는 머리. 글이 오는 동안에도 화면이 "질문: 8" 줄을 그 질문과 답으로 채워 보여 줄 수 있게, 글보다 먼저 보낸다.
+ * records는 검토하는 질문 전부다. 질문이 CHAT_REVIEW_RECORDS_MAX개를 넘으면 비어 있고,
+ * 그때는 글이 다 온 뒤에 결과(ChatReviewTrailer)의 records로 채운다.
+ */
+export interface ChatReviewHead {
+  records: ChatReviewRecord[];
+}
 
 /** 스트림 맨 끝에 오는 결과. saved가 false면 저장되지 않았다 (글이 비었거나 저장소에 쓰지 못함) */
 export interface ChatReviewTrailer extends ChatReviewInfo {

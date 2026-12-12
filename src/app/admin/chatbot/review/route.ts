@@ -2,7 +2,7 @@ import { after } from 'next/server';
 
 import { getChatContext } from '@/data/loaders';
 import { isAdminAuthorization, isAdminConfigured } from '@/lib/adminAuth';
-import { readAllChatLogs, readChatLogDay } from '@/lib/chatAdmin';
+import { readAllChatLogs, readChatLogConversation, readChatLogDay } from '@/lib/chatAdmin';
 import { isChatDataset, isChatReviewScope } from '@/lib/chatAdminShared';
 import { resolveChatReviewTarget, startChatReview } from '@/lib/chatReview';
 
@@ -11,12 +11,15 @@ import { resolveChatReviewTarget, startChatReview } from '@/lib/chatReview';
  * 관리자 챗봇 화면의 "검토" 창이 부른다. 하는 일은 `src/lib/chatReview.ts`에 있다.
  *
  * 받는 것 (JSON, `src/lib/chatAdminShared.ts`의 ChatReviewRequest):
- *   { dataset: 'production' | 'development', scope: { type: 'day', day: '2026-12-05' } | { type: 'all' },
- *     model?: 'gpt-6.2-sol', reasoningEffort?: 'low' | null }
+ *   { dataset: 'production' | 'development', scope: …, model?: 'gpt-6.2-sol', reasoningEffort?: 'low' | null }
+ *   scope는 검토할 범위다 (ChatReviewScope). 셋 가운데 하나:
+ *     { type: 'conversation', day: '2026-12-05', entry: '<그 대화에 속한 질문의 기록 id>' }   대화 하나
+ *     { type: 'day', day: '2026-12-05' }                                                     한 날짜의 대화
+ *     { type: 'all' }                                                                        남아 있는 대화 전부
  *   model과 reasoningEffort는 검토 창에서 고른 값이고, 빼면 서버의 기본값을 쓴다.
  * 주는 것
- *   - 시작했으면 200과 글자 스트림 (text/plain). 검토 글이 나오는 대로 오고, 맨 끝에 결과가 붙는다
- *     (`src/lib/chatAdminShared.ts`의 CHAT_REVIEW_TRAILER_MARK).
+ *   - 시작했으면 200과 글자 스트림 (text/plain). 맨 앞에 머리(검토하는 질문과 답의 목록)가 오고, 검토 글이 나오는 대로 온 뒤,
+ *     맨 끝에 결과가 붙는다 (`src/lib/chatAdminShared.ts`의 CHAT_REVIEW_TRAILER_MARK, ChatReviewHead, ChatReviewTrailer).
  *   - 시작하지 못했으면 그에 맞는 상태와 JSON { message } (관리자에게 보일 말).
  *
  * 서버 액션이 아니라 주소로 만든 까닭: 검토는 1분 가까이 걸려서, 글이 나오는 대로 화면에 보여야 한다.
@@ -27,7 +30,8 @@ import { resolveChatReviewTarget, startChatReview } from '@/lib/chatReview';
  *   - 같은 사이트에서 온 요청인지: 관리자 로그인(HTTP Basic)은 브라우저가 알아서 붙여 보내는 것이라, 다른 사이트의 페이지가
  *     관리자의 브라우저를 시켜 이 주소를 부르게 할 수 있다. 그래서 JSON 본문만 받고(다른 사이트는 이 형식으로 보낼 수 없다),
  *     Origin 헤더가 이 사이트인지도 본다.
- *   - 입력값: 데이터 종류와 범위의 형식. 검토할 기록은 받지 않고 서버가 저장소에서 직접 읽는다.
+ *   - 입력값: 데이터 종류와 범위의 형식. 검토할 기록은 받지 않고 서버가 저장소에서 직접 읽는다 (대화 하나도 기록 id만 받아
+ *     그 대화의 기록을 서버가 찾는다).
  *     모델과 추론 강도는 서버가 정한 목록에 있는 값만 받는다 (아무 모델이나 부르게 할 수 없다). 기록을 읽기 전에 확인한다.
  */
 
@@ -76,7 +80,11 @@ export async function POST(request: Request) {
   if (!resolved.ok) return fail(resolved.status, resolved.message);
 
   const [logs, prompt] = await Promise.all([
-    scope.type === 'day' ? readChatLogDay(dataset, scope.day) : readAllChatLogs(dataset),
+    scope.type === 'conversation'
+      ? readChatLogConversation(dataset, scope.day, scope.entry)
+      : scope.type === 'day'
+        ? readChatLogDay(dataset, scope.day)
+        : readAllChatLogs(dataset),
     // 챗봇이 받는 것과 같은 지시문의 재료 (규칙과 연구실 정보)
     getChatContext(),
   ]);

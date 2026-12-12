@@ -80,7 +80,9 @@ import {
  * 방문자 해시와 위치는 파일에 들어가지 않는다.
  *
  * "검토" 버튼은 파일을 내려받아 LLM에 직접 묻는 대신, 서버가 그 대화들을 모델에 보내 chat.yaml에 무엇을 넣으면 좋을지 받아 온다
- * (`src/lib/chatReview.ts`). 둘이 있다: "전체 삭제" 옆은 남아 있는 기록 전부, "날짜 삭제" 옆은 지금 펼친 날짜.
+ * (`src/lib/chatReview.ts`). "추출"과 같은 자리에 셋이 있다: "전체 삭제" 옆은 남아 있는 기록 전부, "날짜 삭제" 옆은 지금 펼친 날짜,
+ * "대화 삭제" 옆은 그 대화 하나. 대화의 검토도 걸러 보는 조건과 상관없이 그 대화의 질문을 모두 본다.
+ * 검토는 범위마다 따로 저장된다: 대화 하나를 검토한 것은 그 대화의 "검토"에서만 다시 보이고, 날짜나 전체의 검토에는 섞이지 않는다.
  * 누르면 검토 창(`ChatReviewDialog.tsx`)이 열리고, 저장된 검토가 있으면 그것부터 보여 준다. 창을 여는 것만으로는 모델을 부르지 않는다.
  * 검토에 쓰는 모델과 추론 강도는 답변을 만드는 모델과 따로, 검토 창에서 고른다. 위쪽 "LLM 모델" 칸에는 그 기본값이 함께 적혀 있다.
  */
@@ -106,7 +108,8 @@ interface Conversation {
   entries: ChatLogEntry[];
 }
 
-/** 대화 목록 안의 추출 버튼. 옆의 삭제 버튼과 크기가 같다 */
+/** 대화 목록 안의 검토 버튼과 추출 버튼. 옆의 삭제 버튼과 크기가 같다 */
+const LIST_REVIEW_BUTTON = BUTTON_SMALL_PLAIN;
 const LIST_EXPORT_BUTTON = BUTTON_SMALL_PLAIN;
 
 /** 대화 목록 안의 삭제 버튼. 목록을 촘촘하게 보이려고 공용 버튼(BUTTON_DANGER)보다 작게 둔다 */
@@ -241,6 +244,13 @@ function describePlace(entry: ChatLogEntry | undefined): string {
   return [place.country, region, place.city].filter(Boolean).join(' · ');
 }
 
+/** 대화가 오간 시각: "19:57:07 – 19:58:39". 질문이 하나뿐이거나 같은 초 안에 끝났으면 시각 하나만 적는다 */
+function formatSpan(entries: ChatLogEntry[]): string {
+  const first = formatClock(entries[0].at);
+  const last = formatClock(entries[entries.length - 1].at);
+  return last === first ? first : `${first} – ${last}`;
+}
+
 /** 방문자 해시의 앞부분. 화면에서 방문자를 구분하는 이름으로 쓴다 */
 const shortVisitor = (visitor: string) => visitor.slice(0, 6) || '알 수 없음';
 
@@ -356,6 +366,22 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
   const usageRatio = settings.limits.totalPerDay > 0 ? usedToday / settings.limits.totalPerDay : 0;
   const usagePercent = usedToday > 0 ? Math.min(100, Math.max(2, Math.round(usageRatio * 100))) : 0;
   const usageBarColor = limitReached ? 'bg-red-600' : usageRatio >= 0.8 ? 'bg-amber-500' : 'bg-interactive-primary';
+
+  /**
+   * 검토 창에 넘길 것: 범위의 이름과, 지금 그 범위에 남아 있는 질문 수.
+   * 대화 하나면 이름은 "2026.12.05 (금) 19:57:07 – 19:58:39 대화"이고, 질문 수는 걸러 보는 조건과 상관없이 그 대화 전체다.
+   */
+  const reviewTarget = useMemo(() => {
+    if (!reviewScope) return null;
+    if (reviewScope.type === 'all') return { key: 'all', label: '남아 있는 기록 전부', questions: totalQuestions };
+    if (reviewScope.type === 'day') return { key: reviewScope.day, label: formatDay(reviewScope.day), questions: entries.length };
+    const reviewed = conversations.find((conversation) => conversation.entries.some((entry) => entry.id === reviewScope.entry));
+    return {
+      key: `${reviewScope.day}/${reviewScope.entry}`,
+      label: reviewed ? `${formatDay(reviewScope.day)} ${formatSpan(reviewed.entries)} 대화` : `${formatDay(reviewScope.day)}의 대화`,
+      questions: reviewed?.entries.length ?? 0,
+    };
+  }, [reviewScope, conversations, entries.length, totalQuestions]);
 
   /** 서버 액션을 실행하고 결과를 알린다. 성공하면 열려 있던 확인 창을 닫는다 */
   const run = (action: () => Promise<ChatAdminResult>) => {
@@ -795,7 +821,6 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
               {visibleConversations.map(({ conversation, shown }) => {
                 // 머리줄(시각, 위치, 질문 수)은 걸러 보는 중에도 대화 전체를 가리킨다. 그 아래의 줄만 shown을 따른다.
                 const first = conversation.entries[0];
-                const last = conversation.entries[conversation.entries.length - 1];
                 // 위치는 대화 안에서 위치가 남아 있는 첫 기록의 것을 쓴다 (한 대화는 같은 방문자라 위치도 같다).
                 const placed = conversation.entries.find((entry) => entry.place);
                 const place = describePlace(placed);
@@ -821,8 +846,7 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                         <span aria-hidden="true" className="shrink-0 text-gray-500 group-hover:text-interactive-primary">
                           {conversationOpen ? <IoChevronDown size={14} /> : <IoChevronForward size={14} />}
                         </span>
-                        {formatClock(first.at)}
-                        {formatClock(last.at) !== formatClock(first.at) && ` – ${formatClock(last.at)}`}
+                        {formatSpan(conversation.entries)}
                       </button>
                       <button
                         type="button"
@@ -851,6 +875,16 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
                             {place}
                           </span>
                         )}
+                        {/* 대화는 그 날짜와 첫 질문의 id로 가리킨다. 서버가 그 질문과 같은 대화의 기록을 모두 찾아 검토한다 */}
+                        <button
+                          type="button"
+                          className={LIST_REVIEW_BUTTON}
+                          onClick={() => setReviewScope({ type: 'conversation', day, entry: first.id })}
+                          aria-label="대화 검토"
+                          title="이 대화를 모델에 보내, chat.yaml에 무엇을 넣으면 좋을지 받아 봅니다. 걸러 보는 중이어도 이 대화의 질문이 모두 들어갑니다. 저장된 검토가 있으면 그것부터 보여 줍니다."
+                        >
+                          검토
+                        </button>
                         <button
                           type="button"
                           className={LIST_EXPORT_BUTTON}
@@ -1042,14 +1076,14 @@ export function ChatLogAdmin({ data, settings }: ChatLogAdminProps) {
         </ConfirmDialog>
       )}
 
-      {reviewScope && (
+      {reviewScope && reviewTarget && (
         <ChatReviewDialog
           // key: 범위가 바뀌면 창을 새로 띄운다 (창은 열릴 때 한 번만 저장된 검토를 읽는다)
-          key={reviewScope.type === 'day' ? reviewScope.day : 'all'}
+          key={reviewTarget.key}
           dataset={dataset}
           scope={reviewScope}
-          label={reviewScope.type === 'day' ? formatDay(reviewScope.day) : '남아 있는 기록 전부'}
-          questions={reviewScope.type === 'day' ? entries.length : totalQuestions}
+          label={reviewTarget.label}
+          questions={reviewTarget.questions}
           models={settings.reviewModels}
           defaultModel={settings.reviewModel}
           onClose={() => setReviewScope(null)}

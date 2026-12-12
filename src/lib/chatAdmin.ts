@@ -5,7 +5,7 @@ import { logDay, logKey, logTagsOf, type ChatLogEntry, type ChatLogStatus } from
 import { dailyTotalKey } from '@/lib/chat/rateLimit';
 import { getRedis, type ChatDataset } from '@/lib/chat/store';
 import { conversationKeyOf, type ChatAdminData, type ChatAdminDay, type ChatAdminResult, type ChatAdminSettings } from '@/lib/chatAdminShared';
-import { readChatReviewConfig, reviewFieldsOf, reviewKey } from '@/lib/chatReview';
+import { readChatReviewConfig, reviewFieldsOfDeletedConversations, reviewFieldsOfDeletedDay, reviewKey } from '@/lib/chatReview';
 
 /**
  * 관리자 페이지(/admin/chatbot)가 쓰는 대화 기록 읽기·삭제. 서버 전용.
@@ -16,8 +16,9 @@ import { readChatReviewConfig, reviewFieldsOf, reviewKey } from '@/lib/chatRevie
  * 'development'면 로컬 개발 서버가 쌓는 기록(`chat-dev`)이다. 둘은 같은 Redis에 있어서, 어느 서버에서 실행하든 둘 다 다룰 수 있다.
  *
  * 방문자가 답변에 남긴 평가(`src/lib/chat/feedback.ts`)도 여기서 함께 읽고, 기록을 지울 때 함께 지운다.
- * 저장해 둔 대화 검토(`src/lib/chatReview.ts`)는 하루치나 전체를 지울 때 함께 지운다. 검토 글이 그 대화들을 인용하기 때문이다.
- * 기록 한 건이나 대화 하나를 지울 때는 검토를 그대로 둔다 (검토 창이 "검토한 뒤에 기록이 바뀌었다"고 알린다).
+ * 저장해 둔 대화 검토(`src/lib/chatReview.ts`)도 기록을 지울 때 함께 지운다. 검토 글이 그 대화들을 인용하기 때문이다.
+ * 지우는 것은 지운 기록만 인용한 검토다: 대화가 통째로 사라지면 그 대화의 검토, 하루치를 지우면 그 날짜의 검토와 그날 대화들의 검토와
+ * 전체 검토, 전체를 지우면 모든 검토. 기록이 남아 있는 범위의 검토는 그대로 둔다 (검토 창이 "검토한 뒤에 기록이 바뀌었다"고 알린다).
  *
  * 삭제는 되돌릴 수 없다. 기록(질문·답변)과 그 평가만 지우고, 사용 한도를 세는 숫자(`<prefix>:rl:…`)는 건드리지 않는다.
  * 그래서 기록을 지워도 그날의 남은 한도는 늘어나지 않는다.
@@ -206,6 +207,27 @@ export async function readChatLogDay(dataset: ChatDataset, day: string): Promise
 }
 
 /**
+ * 한 날짜의 기록 가운데 대화 하나와 그 평가를 읽는다. 그 대화를 검토할 때 쓴다.
+ * 대화는 거기에 속한 질문 하나의 기록 id로 가리킨다 (화면은 첫 질문을 보낸다). 그 기록과 같은 대화인 그날의 기록이 모두 온다.
+ * 같은 대화인지는 화면의 대화 목록과 같은 기준으로 본다 (conversationKeyOf). 그 기록이 없으면(그사이 지워짐) 빈 목록이다.
+ * Redis 명령 2개. 대화에 속한 기록의 id를 미리 알 수 없어서, 그날의 기록을 모두 읽어 고른다 (readChatLogDay와 같은 읽기).
+ */
+export async function readChatLogConversation(dataset: ChatDataset, day: string, entryId: string): Promise<AllChatLogs> {
+  const logs = await readChatLogDay(dataset, day);
+  if (!logs.ok) return logs;
+  const anchor = logs.entries.find((entry) => entry.id === entryId);
+  if (!anchor) return { ok: true, entries: [], ratings: {} };
+
+  const key = conversationKeyOf(anchor);
+  const entries = logs.entries.filter((entry) => conversationKeyOf(entry) === key);
+  const ratings: Record<string, ChatRating> = {};
+  for (const entry of entries) {
+    if (logs.ratings[entry.id]) ratings[entry.id] = logs.ratings[entry.id];
+  }
+  return { ok: true, entries, ratings };
+}
+
+/**
  * 보관 기간 안의 기록 전부와 그 평가를 읽는다. 관리자 화면에서 기록 전부를 내보내거나 검토할 때 쓴다
  * (날짜 표 위의 "추출"과 "검토". `src/lib/chatExport.ts`, `src/lib/chatReview.ts`).
  *
@@ -263,18 +285,35 @@ export function readChatAdminSettings(): ChatAdminSettings {
   };
 }
 
-/** 한 날짜의 기록 가운데 고른 것들을 지운다 (기록 한 건, 또는 대화 하나에 속한 기록들) */
+/**
+ * 한 날짜의 기록 가운데 고른 것들을 지운다 (기록 한 건, 또는 대화 하나에 속한 기록들).
+ * 지운 탓에 남은 질문이 없어진 대화가 있으면 그 대화의 검토들도 함께 지운다: 대화를 통째로 지웠거나, 대화의 마지막 질문을 지운 경우다.
+ * 질문이 남아 있는 대화의 검토, 그 날짜의 검토, 전체 검토는 그대로 둔다.
+ * Redis 명령 4개(기록 지우기, 평가 지우기, 남은 기록의 id 읽기, 검토의 칸 이름 읽기). 지울 검토가 있으면 5개.
+ * 바꾸면 src/components/Chat/README.md의 7)도 고친다.
+ */
 export async function deleteChatLogEntries(dataset: ChatDataset, day: string, ids: string[]): Promise<ChatAdminResult> {
   const redis = getRedis();
   if (!redis) return { ok: false, message: STORE_UNAVAILABLE };
   try {
-    // 기록과 그 기록에 달린 평가를 함께 지운다.
+    // 기록과 그 기록에 달린 평가를 함께 지운다. 뒤의 둘은 지운 뒤의 상태를 읽는다 (명령은 적은 순서대로 실행된다).
     const results = (await redis
       .pipeline()
       .hdel(logKey(dataset, day), ...ids)
       .hdel(feedbackKey(dataset, day), ...ids)
+      .hkeys(logKey(dataset, day))
+      .hkeys(reviewKey(dataset))
       .exec()) as unknown[];
     const removed = toCount(results[0]);
+
+    // 대화의 검토는 그 대화 하나만 인용한다. 대화에 남은 질문이 없으면 화면에서 그 검토를 열 길도 없어지므로 여기서 지운다.
+    const reviewFields = reviewFieldsOfDeletedConversations(
+      Array.isArray(results[3]) ? results[3] : [],
+      day,
+      ids,
+      Array.isArray(results[2]) ? results[2] : []
+    );
+    if (reviewFields.length > 0) await redis.hdel(reviewKey(dataset), ...reviewFields);
     // 이미 없던 기록도 성공으로 본다. 화면을 다시 그려 지금 상태를 보여 주기 위해서다.
     return { ok: true, message: removed > 0 ? `기록 ${removed}건을 삭제했습니다.` : '이미 삭제된 기록입니다.' };
   } catch (error) {
@@ -283,7 +322,7 @@ export async function deleteChatLogEntries(dataset: ChatDataset, day: string, id
 }
 
 /**
- * 한 날짜의 기록 전체와 그 평가를 지운다. 그 날짜의 대화를 인용했을 검토(그 날짜의 검토들, 전체 검토들)도 함께 지운다.
+ * 한 날짜의 기록 전체와 그 평가를 지운다. 그 날짜의 대화를 인용했을 검토(그 날짜의 검토들, 그날 대화들의 검토들, 전체 검토들)도 함께 지운다.
  * Redis 명령 3개(기록 수 세기, 기록과 평가 지우기, 검토의 칸 이름 읽기). 지울 검토가 있으면 4개.
  */
 export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promise<ChatAdminResult> {
@@ -298,10 +337,9 @@ export async function deleteChatLogDay(dataset: ChatDataset, day: string): Promi
       .exec()) as unknown[];
     const removed = toCount(results[0]);
 
-    // 그 날짜의 검토들과 전체 검토들. 범위마다 검토가 여럿이라 칸 이름을 읽어야 지울 수 있다 (위의 HKEYS).
-    const names = Array.isArray(results[2]) ? results[2] : [];
-    const reviewFields = [...reviewFieldsOf(names, { type: 'day', day }), ...reviewFieldsOf(names, { type: 'all' })];
-    if (reviewFields.length > 0) await redis.hdel(reviewKey(dataset), ...reviewFields.map((item) => item.field));
+    // 범위마다 검토가 여럿이라 칸 이름을 읽어야 지울 수 있다 (위의 HKEYS).
+    const reviewFields = reviewFieldsOfDeletedDay(Array.isArray(results[2]) ? results[2] : [], day);
+    if (reviewFields.length > 0) await redis.hdel(reviewKey(dataset), ...reviewFields);
 
     if (removed === 0 && toCount(results[1]) === 0) return { ok: true, message: '지울 기록이 없습니다.' };
     return { ok: true, message: `${day}의 기록 ${removed}건을 삭제했습니다.` };
