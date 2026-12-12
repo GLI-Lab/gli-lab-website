@@ -3,6 +3,7 @@ import {
   conversationKeyOf,
   DATASET_LABEL,
   RATING_LABEL,
+  SOURCE_LABEL,
   STATUS_LABEL,
   type ChatDataset,
   type ChatLogEntry,
@@ -17,8 +18,11 @@ import {
  *
  * LLM에 통째로 넣어 챗봇의 답변을 검토받는 데 쓰려고 만든 형식이다. 관리자 화면의 "검토"도 같은 글을 모델에 보낸다
  * (`src/lib/chatReview.ts`). 그래서 여기에 넣는 것이 곧 모델 API로 나가는 것이다.
- *   - 맨 위에 요약(기간, 건수, 실패, 평가, 모델)과 읽는 법이 있어서, 파일만 넣어도 무엇인지 알 수 있다.
+ *   - 맨 위에 요약(기간, 건수, 질문을 보낸 방법, 실패, 평가, 모델)과 읽는 법이 있어서, 파일만 넣어도 무엇인지 알 수 있다.
  *   - 날짜 → 대화 → 질문과 답변 순이고, 시간순이다 (오래된 것이 앞). 자정을 넘긴 대화는 시작한 날짜에 통째로 둔다.
+ *   - 질문 머리의 괄호에 시각, 보고 있던 페이지, 질문을 보낸 방법(직접 입력, 예시 질문, 후속 질문)을 적는다.
+ *     보낸 방법은 관리자 화면이 질문 옆에 붙이는 표시와 같은 값이고 같은 이름이다 (SOURCE_LABEL). 그 값이 없는 기록에는 적지 않는다.
+ *     챗봇이 스스로 제안한 질문(후속 질문)이나 사이트가 보여 준 질문(예시 질문)에 제대로 답했는지를 가려 볼 수 있게 넣는다.
  *   - 답변이 정상으로 끝나지 않았거나 방문자가 평가를 남겼으면 답변 머리에 대괄호로 적는다.
  *
  * 넣지 않는 것: 방문자 해시와 위치(IP에서 나온 값), 기록 id, 응답 시간. 답변을 검토하는 데 필요하지 않고,
@@ -76,6 +80,15 @@ function answerMarks(entry: ChatLogEntry, rating: ChatRating | undefined): strin
   return marks.length > 0 ? ` ${marks.join(' ')}` : '';
 }
 
+/** 요약에서 보낸 방법이 없는 기록을 세는 이름 (이 표시를 남기기 전의 기록, 대화창을 거치지 않은 요청) */
+const UNKNOWN_SOURCE = 'unknown';
+const SOURCE_TALLY_LABEL: Record<string, string> = { ...SOURCE_LABEL, [UNKNOWN_SOURCE]: '알 수 없음' };
+
+/** 질문 머리의 괄호: 시각, 보고 있던 페이지, 질문을 보낸 방법. 모르는 것은 빼고 적는다 */
+function questionMarks(entry: ChatLogEntry): string {
+  return [clock(entry.at), entry.page && `페이지 ${entry.page}`, entry.source && SOURCE_LABEL[entry.source]].filter(Boolean).join(' · ');
+}
+
 /**
  * @param entries 내보낼 기록 전부. 순서는 상관없다
  * @param ratings 기록 id → 방문자의 평가
@@ -105,10 +118,13 @@ export function buildChatExport(
   };
   for (const conversation of conversations) visitorNumber(conversation[0].visitor);
 
+  const sources = new Map<string, number>();
   const unfinished = new Map<string, number>();
   const rated = new Map<string, number>();
   const models = new Map<string, number>();
   for (const entry of sorted) {
+    // 세 값 밖의 것이 들어 있어도(있을 수 없는 일이지만) 건수가 맞도록 "알 수 없음"으로 센다
+    bump(sources, entry.source && SOURCE_LABEL[entry.source] ? entry.source : UNKNOWN_SOURCE);
     if (entry.status !== 'ok') bump(unfinished, entry.status);
     const rating = ratings[entry.id];
     if (rating) bump(rated, rating);
@@ -124,6 +140,7 @@ export function buildChatExport(
     `- 내보낸 때: ${koreaDay(exportedAt)} ${clock(exportedAt).slice(0, 5)} (한국 시간. 아래의 날짜와 시각도 모두 한국 시간이다)`,
     firstDay === lastDay ? `- 날짜: ${firstDay}` : `- 기간: ${firstDay} ~ ${lastDay}`,
     `- 대화 ${conversations.length}개, 질문 ${sorted.length}건, 방문자 ${visitorNumbers.size}명`,
+    `- 질문을 보낸 방법: ${tally(sources, SOURCE_TALLY_LABEL)}`,
     `- 정상으로 끝나지 않은 답변: ${tally(unfinished, STATUS_LABEL)}`,
     `- 방문자 평가: ${tally(rated, RATING_LABEL)}`,
     `- 답변 모델: ${models.size > 0 ? [...models].map(([model, count]) => `${model} (${count}건)`).join(', ') : '알 수 없음'}`,
@@ -133,6 +150,7 @@ export function buildChatExport(
     '- 대화 하나는 방문자 한 명이 대화창에서 이어서 한 질문들이다. 챗봇은 같은 대화의 앞 질문과 답변을 함께 받아서 답한다.',
     '- "방문자 3"의 번호는 이 파일 안에서만 쓰는 번호다. 번호가 같으면 같은 방문자(같은 IP)다.',
     '- "페이지"는 질문할 때 방문자가 보고 있던 사이트 경로다.',
+    `- 질문 머리의 "${SOURCE_LABEL.typed}", "${SOURCE_LABEL.example}", "${SOURCE_LABEL.followUp}"은 방문자가 그 질문을 어떻게 보냈는지다. "${SOURCE_LABEL.typed}"은 방문자가 입력칸에 직접 적은 질문이다. "${SOURCE_LABEL.example}"은 대화창이 보여 주는 예시 질문 가운데 하나를 누른 것이고, 그 예시는 사이트 운영자가 적어 둔 것이다. "${SOURCE_LABEL.followUp}"은 챗봇이 앞 답변 뒤에 제안한 질문 버튼을 누른 것이라, 챗봇이 스스로 권한 질문이다. 아무것도 적혀 있지 않으면 알 수 없는 것이다 (이 표시를 남기기 전의 기록, 대화창을 거치지 않은 요청).`,
     `- 답변 머리의 대괄호는 그 답변에 일어난 일이다: [${STATUS_LABEL.upstream_error}], [${STATUS_LABEL.timeout}], [${STATUS_LABEL.empty}]은 답변을 만들지 못한 것이고, [${STATUS_LABEL.stopped}]은 방문자가 답변을 멈춘 것이다. [평가: ${RATING_LABEL.up}], [평가: ${RATING_LABEL.down}]은 방문자가 그 답변에 누른 평가다.`,
     '',
     '---',
@@ -162,7 +180,7 @@ export function buildChatExport(
     for (const entry of conversation) {
       lines.push(
         '',
-        `**질문** (${clock(entry.at)}${entry.page ? ` · 페이지 ${entry.page}` : ''})`,
+        `**질문** (${questionMarks(entry)})`,
         '',
         entry.question.trim() || '(내용 없음)',
         '',
