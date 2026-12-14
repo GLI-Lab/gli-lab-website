@@ -14,7 +14,19 @@ import { TOPIC_KEYWORDS, type TopicKeywordFigure } from './topicKeywords';
  *   - 닫으면 주소에서 #jepa 를 뺀다. 이 페이지 안에서 눌러 연 경우에는 방문 기록에 한 칸이 쌓였으므로 그 칸을 되돌리고(history.back),
  *     # 가 붙은 주소로 바로 들어온 경우에는 되돌릴 칸이 없으므로 주소만 고친다(replaceState). 그래야 뒤로 가기가 엉뚱한 곳으로 가지 않는다.
  *   - 창 안의 이전·다음(아래의 화살표 버튼, 키보드의 ←/→)은 방문 기록을 쌓지 않고 주소만 바꾼다.
- * 창 자체는 브라우저의 <dialog>다: 열려 있는 동안 뒤쪽 페이지는 눌리지 않고, Esc와 바깥(어두운 곳) 누르기로 닫힌다.
+ *     창이 떠 있는 동안 챗봇 대화창의 다른 키워드 칩을 눌러 바꿀 때도 그렇다 (src/components/Chat/LinkedText.tsx의 jumpWithinPage).
+ * 겹치는 순서 (2026-12-14, 교수님 결정): 넓은 화면(640px 이상)에서는 챗봇 대화창과 캐릭터가 이 창보다 앞에 온다.
+ *   - 이 창은 갤러리·프로필 창과 같은 층(z-modal, 80)에 있고 대화창은 130이다. 창이 떠 있어도 대화창에서 이어 묻거나 다른 키워드 칩을 누를 수 있다.
+ *     대신 대화창이 열려 있으면 창의 오른쪽을 가린다 (1280px에서 260px, 1440px에서 180px, 1920px에서는 가리지 않는다). 가리면 방문자가 대화창을 닫는다.
+ *   - 그래서 브라우저의 모달(<dialog>의 showModal)을 쓰지 않는다. 그것은 페이지의 모든 것 위에 뜨고 그 밖을 눌리지 않게 해서 대화창도 막는다.
+ *     <dialog>는 모달이 아닌 채로 열고(show), 모달이 해 주던 것은 여기서 한다: 어두운 바탕(창을 감싼 div), Esc, 닫을 때 포커스를 연 곳으로 되돌리기.
+ *     뒤쪽 페이지는 어두운 바탕이 가려서 마우스로는 눌리지 않지만 Tab으로는 갈 수 있다 (갤러리 창과 같다).
+ *   - 좁은 화면(640px 미만)에서는 이 창이 캐릭터보다도 앞이다 (z 140). 거기서는 대화창이 화면을 거의 다 덮어서 칩을 누르는 순간 닫히고
+ *     (ChatWidget의 leaveForPage), 창을 닫아도 대화창은 닫힌 채로 있다. 캐릭터가 앞에 오면 창 오른쪽 아래의 "다음" 버튼을 가리므로 창을 앞에 둔다.
+ *   - 넓은 화면에서 이전·다음 버튼을 아래 가운데로 모은 것도 캐릭터 때문이다: 양 끝에 두면 창의 오른쪽 아래 구석이 캐릭터 자리와 겹치는 폭에서
+ *     캐릭터가 "다음" 버튼을 가린다 (화면 높이 800px에서 재면 폭 820~1180px). 좁은 화면에서는 전처럼 양 끝에 둔다.
+ *   - 대화창이 창의 X 버튼을 가리는 화면도 있다 (높이가 낮은 노트북. 1366×650에서 그렇다). 그때는 Esc, 바깥 누르기, 뒤로 가기로 닫거나 대화창을 먼저 닫는다.
+ * Esc와 바깥(어두운 곳) 누르기로 닫힌다. Esc를 대화창 안에서 누르면 대화창만 닫히고 이 창은 남는다 (앞에 있는 것부터 닫힌다).
  * 열두 키워드의 글은 창이 닫혀 있을 때도 모두 페이지에 들어 있다 (보이는 것만 바꾼다). 그림은 보일 때 받아 온다.
  * 키워드마다 위에서부터 핵심(그 키워드로 얻으려는 능력 한 줄, 옅은 초록 칸), 개념(일반적인 뜻)과 개념 그림, 가로줄,
  * GLI 연구(연구실에서의 활용)와 GLI 연구 그림을 보여 준다.
@@ -76,18 +88,29 @@ export function TopicKeywordDialog() {
         return () => window.removeEventListener('hashchange', onHashChange);
     }, []);
 
+    const isOpen = activeId !== null;
+
     // 창을 실제로 여닫고, 열려 있는 동안 뒤쪽 페이지가 스크롤되지 않게 한다 (갤러리 창과 같은 방법).
+    // show()는 모달이 아닌 채로 연다 (머리말의 "겹치는 순서"). 열면 포커스가 창 안으로 들어와 ←/→ 와 Esc가 이 창에 닿는다.
+    // 닫을 때는 포커스를 연 곳(누른 키워드나 대화창의 칩)으로 되돌린다. 다만 그사이 방문자가 대화창으로 옮겨 가 있으면 건드리지 않는다.
     useEffect(() => {
         const dialog = dialogRef.current;
-        if (!dialog) return;
-        if (activeId && !dialog.open) dialog.showModal();
-        if (!activeId && dialog.open) dialog.close();
-        document.body.style.overflow = activeId ? 'hidden' : '';
+        if (!isOpen || !dialog) return;
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        dialog.show();
+        document.body.style.overflow = 'hidden';
+        return () => {
+            const focusWasHere = dialog.contains(document.activeElement) || document.activeElement === document.body;
+            dialog.close();
+            document.body.style.overflow = '';
+            if (focusWasHere && opener?.isConnected) opener.focus({ preventScroll: true });
+        };
+    }, [isOpen]);
+
+    // 다른 키워드로 바뀌면 그 글의 맨 위부터 보여 준다.
+    useEffect(() => {
         if (activeId) bodyRef.current?.scrollTo({ top: 0 });
     }, [activeId]);
-    useEffect(() => () => {
-        document.body.style.overflow = '';
-    }, []);
 
     const requestClose = useCallback(() => {
         if (openedHereRef.current) {
@@ -104,6 +127,20 @@ export function TopicKeywordDialog() {
         setActiveId(id);
     }, []);
 
+    // Esc로 닫는다. 모달이 아닌 <dialog>는 브라우저가 Esc로 닫아 주지 않아서 직접 듣는다. 포커스가 창 밖(페이지)에 있어도 닫힌다.
+    // 다른 창 안에서 누른 Esc는 그 창의 것이다: 챗봇 대화창(role="dialog")에서 누르면 대화창만 닫히고 이 창은 남는다.
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            const from = event.target instanceof Element ? event.target.closest('[role="dialog"], dialog') : null;
+            if (from && from !== dialogRef.current) return;
+            requestClose();
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, requestClose]);
+
     const total = TOPIC_KEYWORDS.length;
     const index = TOPIC_KEYWORDS.findIndex((keyword) => keyword.id === activeId);
     const active = index >= 0 ? TOPIC_KEYWORDS[index] : null;
@@ -111,19 +148,11 @@ export function TopicKeywordDialog() {
     const next = TOPIC_KEYWORDS[(Math.max(index, 0) + 1) % total];
 
     return (
-        <dialog
-            ref={dialogRef}
-            aria-labelledby="topic-keyword-title"
-            className="m-auto w-[calc(100vw-1rem)] max-w-3xl lg:max-w-[60rem] max-h-[calc(100dvh-1rem)] overflow-hidden rounded-lg bg-white p-0 text-left text-gray-800 shadow-2xl backdrop:bg-black/75 open:flex open:flex-col"
-            // Esc: 브라우저가 바로 닫게 두지 않고, 주소도 함께 고치는 requestClose로 닫는다
-            onCancel={(event) => {
-                event.preventDefault();
-                requestClose();
-            }}
-            // 그래도 브라우저가 직접 닫은 경우(Esc를 연달아 누름 등)에는 주소를 뒤따라 맞춘다
-            onClose={() => {
-                if (keywordIdIn(window.location.hash)) requestClose();
-            }}
+        // 어두운 바탕. 화면을 덮고 창을 가운데에 둔다 (갤러리 창과 같은 색). 누르면 닫힌다.
+        // 층은 좁은 화면에서 140, 넓은 화면에서 z-modal(80)이다: 챗봇 대화창과 캐릭터(130)가 넓은 화면에서만 이 위에 온다 (머리말의 "겹치는 순서").
+        // 닫혀 있을 때는 hidden 클래스로 감춘다 (hidden 속성은 flex 클래스에 밀려 듣지 않는다).
+        <div
+            className={`fixed inset-0 z-[140] items-center justify-center bg-black/75 p-2 sm:z-modal ${isOpen ? 'flex' : 'hidden'}`}
             onMouseDown={(event) => {
                 pressedOutsideRef.current = event.target === event.currentTarget;
             }}
@@ -131,6 +160,14 @@ export function TopicKeywordDialog() {
                 if (event.target === event.currentTarget && pressedOutsideRef.current) requestClose();
                 pressedOutsideRef.current = false;
             }}
+        >
+        <dialog
+            ref={dialogRef}
+            // tabIndex={-1}: 글이나 그림처럼 포커스를 받지 않는 곳을 눌러도 포커스가 창에 남아 ←/→ 가 계속 듣는다
+            tabIndex={-1}
+            aria-labelledby="topic-keyword-title"
+            // relative m-0: 모달이 아닌 <dialog>의 기본 자리 잡기(absolute, margin auto)를 끄고 바탕 div가 가운데에 두게 한다
+            className="relative m-0 w-full max-w-3xl lg:max-w-[60rem] max-h-[calc(100dvh-1rem)] overflow-hidden rounded-lg bg-white p-0 text-left text-gray-800 shadow-2xl outline-none open:flex open:flex-col"
             onKeyDown={(event) => {
                 if (!active || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 if (event.key === 'ArrowLeft') {
@@ -184,7 +221,8 @@ export function TopicKeywordDialog() {
                 ))}
             </div>
 
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-4 py-2.5 md:px-6 md:py-3">
+            {/* 이전·다음: 좁은 화면에서는 양 끝, 넓은 화면에서는 가운데로 모은다 (오른쪽 아래의 챗봇 캐릭터가 "다음"을 가리지 않게. 머리말 참고) */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-4 py-2.5 sm:justify-center sm:gap-6 md:px-6 md:py-3">
                 <button
                     type="button"
                     onClick={() => show(previous.id)}
@@ -212,5 +250,6 @@ export function TopicKeywordDialog() {
                 </button>
             </div>
         </dialog>
+        </div>
     );
 }

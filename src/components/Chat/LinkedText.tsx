@@ -249,12 +249,17 @@ function LinkChipContent({ Icon, label }: LinkLook) {
  * Next의 Link는 같은 페이지 안의 # 이동에서 주소만 바꾸고(history.pushState) hashchange를 알리지 않는다. 연구 키워드 설명 창은
  * hashchange를 듣고 열리므로, 그대로 두면 Topics 페이지에서 키워드 칩을 눌러도 창이 열리지 않는다 (다른 페이지에서 누르면 페이지가 새로 그려지면서 열린다).
  * 그래서 이 경우에는 Link의 이동을 막고 location.hash를 고친다: 보통의 <a href="#jepa">를 누른 것과 같아져 hashchange가 나고 방문 기록도 한 칸 쌓인다.
+ * 다만 키워드 설명 창이 이미 떠 있으면 (지금 주소의 # 뒤가 키워드) 방문 기록을 쌓지 않고 주소를 바꿔치기만 한다 (location.replace. hashchange는 난다).
+ * 넓은 화면에서는 대화창이 설명 창보다 앞에 있어서, 창을 띄워 둔 채 다른 키워드 칩을 누를 수 있다. 그때마다 기록이 쌓이면 창을 닫을 때
+ * (기록을 한 칸 되돌린다) 닫히지 않고 앞서 본 키워드로 돌아간다. 창 안의 이전·다음 버튼이 기록을 쌓지 않는 것과 같은 까닭이다.
  */
 function jumpWithinPage(path: string): boolean {
   const target = new URL(path, window.location.href);
   const sameFolder = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
   if (!target.hash || !sameFolder(target.pathname, window.location.pathname)) return false;
-  window.location.hash = target.hash;
+  const keywordWindowOpen = isTopicKeywordId(decode(window.location.hash.slice(1)));
+  if (keywordWindowOpen) window.location.replace(target.hash);
+  else window.location.hash = target.hash;
   return true;
 }
 
