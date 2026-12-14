@@ -2,6 +2,8 @@ import React from "react";
 import {getMetadata} from "@/lib/GetMetadata";
 import { SubCover } from "@/components/Covers";
 import SectionHeader from "@/components/ui/SectionHeader";
+import { TopicKeywordDialog } from "@/components/Research/TopicKeywordDialog";
+import { TopicKeywordIcon } from "@/components/Research/TopicKeywordIcon";
 
 const TITLE = `Vision and Topics`
 const PATHNAME = '/research/topics'
@@ -15,13 +17,64 @@ export async function generateMetadata() {
 };
 
 /**
- * 항목 안에서 눈에 띄게 할 낱말에 노란 표시(globals.css의 .highlight)를 넣는다.
+ * 이 페이지에서 눈에 띄게 할 낱말에 긋는 얇은 노란 형광 밑줄. 글자색과 굵기는 정하지 않는다 (쓰는 곳이 정한다).
+ * 형광 밑줄은 글자 뒤에 까는 배경이다: 글자 상자 높이의 위 70%는 비우고 그 아래를 노란색(#ffe95c)으로 칠한다.
+ * 글자 장식 밑줄(underline)과 달리 링크 끝의 아이콘 아래까지 이어지고, 낱말이 두 줄로 나뉘면 줄마다 그려진다.
+ * 띠의 두께를 바꾸려면 70%를 고친다 (숫자가 클수록 띠가 얇아진다. 띠의 아래 끝은 늘 글자 상자의 아래 끝이다). 좌우 여백은 두지 않는다.
+ * 전에는 사이트의 노란 칸(globals.css의 .highlight: 옅은 노란 바탕, 굵은 글자, 좌우 여백)을 썼다. 카드마다 노란 칸이 여럿이라 무거워서 2026-12-13에 바꿨다.
+ * 쓰는 곳은 둘이다: 카드의 항목(아래의 MARKER_CLASS)과 Vision 문장의 "knowledge-driven AI"(그 문장의 하나뿐인 강조라서 굵은 글자는 그대로 둔다).
+ * 다른 페이지(메인 페이지 소개글, Hiring 페이지 등)의 .highlight는 그대로다.
+ */
+const MARKER_BAND_CLASS = "box-decoration-clone [background-image:linear-gradient(transparent_70%,#ffe95c_70%)]";
+
+/**
+ * 카드의 항목 안에서 눈에 띄게 할 낱말의 모양: 짙은 글자(둘레는 text-gray-600)에 형광 밑줄. 글씨는 보통 굵기다. Mark와 KeywordLink가 같이 쓴다.
+ */
+const MARKER_CLASS = `text-gray-800 ${MARKER_BAND_CLASS}`;
+
+/**
+ * 항목 안에서 눈에 띄게 할 낱말에 형광 밑줄(MARKER_CLASS)을 긋는다.
  * 표시하는 것은 연구실이 최근에 더한 주제와 중심 주제다. 주제가 바뀌면 표시도 함께 옮긴다 (메인 페이지 src/app/page.tsx의 표시와 맞춘다).
+ * Approaches 카드의 표시 가운데 연구 키워드 12가지는 눌러서 설명을 볼 수 있다: 그것들은 Mark가 아니라 아래의 KeywordLink로 적는다.
  */
 function Mark({ children }: { children: React.ReactNode }) {
-    return <span className="highlight text-gray-800">{children}</span>;
+    return <span className={MARKER_CLASS}>{children}</span>;
 }
 
+/**
+ * 눌러서 설명 창을 여는 연구 키워드. 모양은 Mark와 같은 형광 밑줄에 초록 선으로 그린 (i) 아이콘(TopicKeywordIcon)이 붙은 것이고,
+ * 마우스를 올리면 글자가 초록이 되고 형광 밑줄이 짙은 노란색(#facc15)이 된다 (누를 수 없는 표시와 구별하는 표시가 아이콘이다).
+ * 밑줄의 색은 배경 그림이라 서서히 바뀌지 않고 바로 바뀐다. 짙은 색을 바꾸려면 아래 className의 hover:[background-image:…]를 고친다 (70%는 MARKER_BAND_CLASS와 같게 둔다).
+ * 메인 페이지(src/app/page.tsx)의 Approaches 카드에도 같은 키워드 링크가 있다 (거기는 형광 밑줄 대신 회색 점선 밑줄이다). 키워드를 더하거나 빼면 거기도 맞춘다.
+ * 보통의 링크다: 누르면 주소 끝에 #id가 붙고, 설명 창(src/components/Research/TopicKeywordDialog.tsx)이 그 주소를 보고 열린다.
+ * id는 src/components/Research/topicKeywords.ts에 적힌 것이어야 한다 (뜻, 연구실에서의 활용, 그림이 거기 있다).
+ * 키워드를 더하거나 빼면 그 파일과 src/data/chat.yaml의 "Keywords (연구 키워드) 12가지"도 맞춘다.
+ * 마지막 낱말과 아이콘은 한 덩어리로 묶는다: 줄 끝에서 아이콘만 다음 줄로 떨어지지 않게 한다.
+ * 약어가 있는 키워드는 "전체 이름 (약어)"로 적는다: PFN, JEPA, TTT, OPD, DFM (2026-12-13에 맞춤). 창의 제목(topicKeywords.ts의 name)과 같은 표기다.
+ * 예외는 "Graph and KG Foundation Models"다: 그래프 파운데이션 모델까지 아우르는 이름이라 창의 제목 "Knowledge Graph Foundation Model (KGFM)"과 다르다.
+ */
+function KeywordLink({ id, children }: { id: string; children: string }) {
+    const cut = children.lastIndexOf(" ");
+    const head = cut < 0 ? "" : children.slice(0, cut + 1);
+    const tail = cut < 0 ? children : children.slice(cut + 1);
+    return (
+        <a
+            href={`#${id}`}
+            aria-haspopup="dialog"
+            className={`${MARKER_CLASS} cursor-pointer transition-colors hover:text-brand-primary hover:[background-image:linear-gradient(transparent_70%,#facc15_70%)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary`}
+        >
+            {head}
+            <span className="whitespace-nowrap">
+                {tail}
+                <TopicKeywordIcon />
+            </span>
+        </a>
+    );
+}
+
+// 항목은 "묶는 이름: 낱말, 낱말" 꼴로 적지 않고 낱말을 그대로 나열한다 (2026-12-13). 묶는 이름이 그 자체로 연구 주제이면 목록의 첫 낱말로 둔다.
+// description(카드 아래의 한글 설명글)은 항목에 있는 주제만 말한다. 항목을 바꾸면 설명글과 src/data/chat.yaml의 "Approaches (방법론) 3가지"도 맞춘다.
+// "Hindsight Skills"가 Neuro-Symbolic Reasoning 줄에 있는 것은 연구실이 그것을 neuro-symbolic 접근으로 하기 때문이다 (교수님 설명).
 const researchData = {
     approaches: [
         {
@@ -30,7 +83,9 @@ const researchData = {
                 "Graph Neural Networks for Node, Edge, and Graph-level Representation",
                 "Knowledge Graph Completion, Validation, and Construction",
                 <><Mark>Continuous-Time Dynamic Graphs</Mark> and Temporal/Hyper-relational KGs</>,
-                <><Mark>Graph Foundation Models</Mark> and <Mark>Prior-Fitted Networks (PFN)</Mark></>
+                <><KeywordLink id="kgfm">Graph and KG Foundation Models</KeywordLink>, <KeywordLink id="pfn">Prior-Fitted Networks (PFN)</KeywordLink></>,
+                // 전체 이름이 길어 넓은 화면에서도 두 줄이 된다. "Test-Time Training (TTT)"가 줄 끝에서 둘로 갈리지 않게 한 덩어리로 묶는다.
+                <><KeywordLink id="jepa">Joint Embedding Predictive Architecture (JEPA)</KeywordLink> and <span className="whitespace-nowrap"><KeywordLink id="ttt">Test-Time Training (TTT)</KeywordLink></span></>
             ],
             description: "Graph Intelligence는 노드, 엣지, 서브그래프 등 다양한 레벨에서 복잡한 관계와 구조를 표현하고 분석합니다. 이를 위해, 그래프 신경망(GNN), 지식그래프 임베딩 등 딥러닝 기반 그래프 표현학습 방법론을 심층 탐구합니다."
         },
@@ -38,20 +93,21 @@ const researchData = {
             title: "Language Intelligence (대형 언어모델)",
             items: [
                 "Knowledge Integration and Reasoning Capabilities of LLM Agents",
-                <>Knowledge &amp; LLM Distillation: <Mark>Self-Evolving and On-Policy Distillation</Mark></>,
-                <><Mark>Neuro-Symbolic Reasoning</Mark>: Logic Rules, Consistency, Hindsight Skills</>
+                <>Knowledge &amp; LLM Distillation, <KeywordLink id="opd">On-Policy Distillation (OPD)</KeywordLink></>,
+                <><KeywordLink id="neuro-symbolic-reasoning">Neuro-Symbolic Reasoning</KeywordLink>, Logic Rules, Consistency, Hindsight Skills</>,
+                <><KeywordLink id="latent-reasoning">Latent Reasoning</KeywordLink> and <KeywordLink id="self-evolving-agents">Self-Evolving Agents</KeywordLink></>
             ],
-            description: "Language Intelligence는 대규모 텍스트로부터 언어의 의미와 맥락을 깊이 이해하고, 일관된 추론과 생성을 가능하게 합니다. 이를 위해, 멀티모달·지식 증강 파운데이션 모델과 뉴로심볼릭 추론, 스스로 진화하는 증류 기법을 연구합니다."
+            description: "Language Intelligence는 대규모 텍스트로부터 언어의 의미와 맥락을 깊이 이해하고, 일관된 추론과 생성을 가능하게 합니다. 이를 위해, LLM 에이전트의 지식 통합과 뉴로심볼릭 추론, 지식 증류, 스스로 진화하는 에이전트를 연구합니다."
         },
         {
             title: "Graph-Language Fusion (그래프·언어모델 통합)",
             items: [
-                "Text-to-Graph and Graph-to-Text Generation",
-                <>Graph Interaction for LLMs: <Mark>GraphRAG, Agentic RAG</Mark>, and Graph-Driven Agents</>,
+                <>Text-to-Graph and Graph-to-Text Generation with <KeywordLink id="dfm">Discrete Flow Matching (DFM)</KeywordLink></>,
+                <><KeywordLink id="graph-tokenization">Graph Tokenization</KeywordLink>, <KeywordLink id="graphrag-agentic-rag">GraphRAG & Agentic RAG</KeywordLink></>,
                 "Knowledge-Grounded and Context-Aware Response Generation",
-                "LLM-Powered Graph Agents and NL-to-Graph Query"
+                <>LLM-Powered Graph Agents with <KeywordLink id="agentic-memory">Agentic Memory</KeywordLink>, NL-to-Graph Query</>
             ],
-            description: "Graph-Language Fusion은 그래프의 구조적 지식과 언어모델의 생성·추론 능력을 결합하여, 외부 지식을 활용하고 도메인에 적응하는 더 신뢰할 수 있는 AI를 구현합니다. 이를 위해, GraphRAG, Graph-driven Agent 등 그래프 구조를 활용한 LLM 상호작용과 지식 기반 응답 생성 방법론을 연구합니다."
+            description: "Graph-Language Fusion은 그래프의 구조적 지식과 언어모델의 생성·추론 능력을 결합하여, 외부 지식을 활용하고 도메인에 적응하는 더 신뢰할 수 있는 AI를 구현합니다. 이를 위해, GraphRAG, Graph Agent 등 그래프 구조를 활용한 LLM 상호작용과 지식 기반 응답 생성 방법론을 연구합니다."
         }
     ],
     applications: [
@@ -80,7 +136,7 @@ const researchData = {
                 "Knowledge-enhanced and Explainable Recommendations",
                 "Multimodal and Conversational Recommendations",
             ],
-            description: "사용자–아이템-지식 그래프를 확장해 사용자의 의도와 맥락을 반영하여 설명 가능하고 정확한 추천을 구현합니다. 멀티모달 정보와 대화형 인터페이스를 활용해 사용자 선호를 보다 깊이 이해하는 추천 시스템을 연구합니다."
+            description: "사용자–아이템–지식 그래프를 확장해 사용자의 의도와 맥락을 반영하여 설명 가능하고 정확한 추천을 구현합니다. 멀티모달 정보와 대화형 인터페이스를 활용해 사용자 선호를 보다 깊이 이해하는 추천시스템을 연구합니다."
         },
         {
             title: "Anomaly Detection (이상탐지)",
@@ -138,7 +194,8 @@ const ResearchSection = ({
                 ))}
             </ul>
             {description && (
-                <p className="mt-3 pt-3 md:mt-4 md:pt-4 border-t border-gray-200 text-[14.5px] md:text-[16.5px] text-gray-600 leading-normal w-full text-left">
+                // break-keep: 한글 설명글의 줄을 띄어쓰기 자리에서만 바꾼다 ("딥러닝 기 / 반"처럼 낱말 가운데에서 끊기지 않게). 메인 페이지의 카드와 같다.
+                <p className="mt-3 pt-3 md:mt-4 md:pt-4 border-t border-gray-200 text-[14.5px] md:text-[16.5px] text-gray-600 leading-normal w-full text-left break-keep">
                     {description}
                 </p>
             )}
@@ -164,7 +221,7 @@ export default function Page() {
 
                     <div className="mx-auto text-center">
                         <blockquote className="text-lg md:text-xl font-normal text-gray-900 italic leading-relaxed tracking-tight mb-6">
-                            Unifying Graph & Language Intelligence toward <span className="highlight">knowledge-driven AI</span>, enabling human-like reasoning for the future of AGI.
+                            Unifying Graph & Language Intelligence toward <span className={`font-semibold ${MARKER_BAND_CLASS}`}>knowledge-driven AI</span>, enabling human-like reasoning for the future of AGI.
                         </blockquote>
                         <div className="w-12 h-0.5 bg-brand-primary mx-auto my-6" />
                         <p className="text-[16px] md:text-[18px] text-gray-800 tracking-tight leading-relaxed max-w-5xl mx-auto">
@@ -243,6 +300,8 @@ export default function Page() {
                 </div>
             </div>
 
+            {/* 연구 키워드 설명 창. 위 카드의 키워드 링크(#id)를 누르면 열린다. */}
+            <TopicKeywordDialog />
         </>
     )
 }
