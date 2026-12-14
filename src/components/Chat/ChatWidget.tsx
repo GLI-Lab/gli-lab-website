@@ -15,12 +15,13 @@ import { IoArrowUp, IoBulbOutline, IoChatbubbleEllipsesOutline, IoClose, IoRefre
 import { LuMaximize2, LuMinimize2, LuRefreshCw, LuThumbsDown, LuThumbsUp } from 'react-icons/lu';
 
 import type { ChatExampleCategory, ChatProfilePages } from '@/data/loaders/types';
-import { CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatQuestionSource, type ChatRating } from '@/lib/chat/contract';
+import { CHAT_FOLLOW_UPS, CHAT_LIMITS, DEFAULT_CHAT_ENDPOINT, type ChatQuestionSource, type ChatRating } from '@/lib/chat/contract';
 import { CORNER_INSET } from '@/lib/cornerInset';
 import { useScrollToTopVisible } from '@/lib/useScrollToTopVisible';
 import type { ChatFailure } from './chatApi';
 import ChatMascot, { MASCOT_IMAGE_URL, type MascotMood } from './ChatMascot';
 import { createExampleDeck, type ExampleDeck } from './exampleDeck';
+import { pickExampleFollowUps } from './exampleFollowUps';
 import LinkedText, { pendingLinkStart } from './LinkedText';
 import { useChat, type UiMessage } from './useChat';
 
@@ -65,7 +66,8 @@ import { useChat, type UiMessage } from './useChat';
  * 끝까지 받은 가장 최근 답변 아래에는 평가 버튼(도움이 됐어요 / 안 됐어요)이 한 쌍 뜬다 (MessageBubble). 누르면 서버에 남고,
  * 관리자 화면(/admin/chatbot)에서 본다. 서버가 기록을 남기지 못하는 동안에는 뜨지 않는다.
  * 그 아래에는 이어서 물어볼 만한 질문이 버튼으로 뜬다 (많아야 둘: 가벼운 질문 하나, 연구실에 대한 진지한 질문 하나).
- * 모델이 답변과 함께 만든 것이고 (`src/lib/chat/followUps.ts`), 누르면 그 질문을 바로 보낸다. 모델이 제안하지 않았으면 뜨지 않는다.
+ * 모델이 답변과 함께 만든 것이고 (`src/lib/chat/followUps.ts`), 누르면 그 질문을 바로 보낸다.
+ * 모델의 제안이 하나도 오지 않은 답변에는 그 자리에 예시 질문을 둘 골라 보여 준다 (exampleFollowUps.ts. 아래의 전구 버튼이 보여 주는 것과 같은 질문들이다).
  *
  * 입력 상자 맨 앞의 전구 버튼은 예시 질문을 펼친다. 한국어 화면에서는 펼칠 때마다 질문 풀(`src/data/chat-examples.yaml`)에서
  * 분류마다 하나씩 새로 골라 보여 준다 (exampleDeck.ts). 풀은 서버가 읽어 넘겨 주고, 고르는 일은 브라우저에서 한다.
@@ -140,8 +142,20 @@ export default function ChatWidget({
     if (panelRestored) savePanel(open, panelSize, sizeBeforeMax);
   }, [open, panelSize, sizeBeforeMax, panelRestored]);
 
+  // 답변에 후속 질문이 하나도 붙어 오지 않았을 때 그 자리에 보여 줄 예시 질문을 고른다 (exampleFollowUps.ts). 답변이 끝날 때 useChat이 부른다.
+  // 질문을 가져오는 곳은 전구 버튼과 같다 (ChatPanel의 toggleExamples): 한국어 화면은 질문 풀에서, 영어 화면이거나 풀이 비어 있으면 문구 묶음의 질문에서.
+  // 패를 전구 버튼과 함께 쓰므로, 여기서 보여 준 질문은 바로 다음에 펼친 예시 목록에 다시 나오지 않는다.
+  // 대신 고르려고 받은 한 화면 가운데 쓰지 않은 질문은 보여 주지 않은 채 그 바퀴에서 넘어간다 (다음 바퀴에 다시 나온다).
+  const exampleFollowUps = (raised: readonly string[]) => {
+    const t = pickStrings();
+    const deal = () => {
+      const dealt = t.lang === 'ko' ? dealExamples() : [];
+      return dealt.length > 0 ? dealt : t.suggestions;
+    };
+    return pickExampleFollowUps(deal, raised, CHAT_FOLLOW_UPS.count);
+  };
   // 대화는 여기서 들고 있어서, 창을 닫았다 열어도 남아 있다.
-  const chat = useChat(endpoint);
+  const chat = useChat(endpoint, exampleFollowUps);
   const narrow = useNarrowScreen();
   // ScrollToTop 버튼이 보이면 구석 자리를 내준다. 좁은 화면에서 대화창이 열려 있는 동안은 예외다: 시트가 버튼을 덮어서 구석이 비어 있다.
   const cornerTaken = useScrollToTopVisible() && !(open && narrow);
@@ -678,7 +692,8 @@ function ChatPanel({
 
   // 예시 질문이나 답변 아래의 후속 질문을 누르면 그 질문을 바로 보내고 예시 목록을 접는다 (입력칸에 적던 글은 그대로 둔다).
   // 누른 버튼은 사라지므로 포커스를 옮겨 둔다. 터치 기기에서는 입력칸 대신 창으로 옮긴다 (입력칸이면 키보드가 올라와 답변을 가린다).
-  // source는 어느 버튼이었는지다 (예시 질문, 후속 질문). 서버가 기록에 남긴다.
+  // source는 어느 버튼이었는지다 (예시 질문, 후속 질문). 서버가 기록에 남긴다. 답변 아래의 버튼은 모델이 제안한 질문이면 후속 질문,
+  // 제안이 없어서 대신 채운 예시 질문이면 예시 질문이다 (MessageBubble이 가려서 넘긴다).
   const ask = (question: string, source: ChatQuestionSource) => {
     const touchDevice = window.matchMedia('(pointer: coarse)').matches;
     (touchDevice ? panelRef.current : inputRef.current)?.focus();
@@ -917,7 +932,7 @@ function ChatPanel({
       onSiteLink={leaveForPage}
       profilePages={profilePages}
       onRate={message.id === lastMessageId ? (rating) => chat.rate(message.id, rating) : undefined}
-      onAsk={message.id === lastMessageId ? (question) => ask(question, 'followUp') : undefined}
+      onAsk={message.id === lastMessageId ? ask : undefined}
     />
   ));
   const list = (
@@ -1165,6 +1180,8 @@ function ChatPanel({
  *   - 다음 질문을 보내면 버튼은 사라진다. 평가를 남겼던 답변에는 누른 쪽 아이콘 하나만 작게 남는다 (누를 수 없다).
  * 평가 아래에는 후속 질문이 붙을 수 있다 (useChat의 followUps). onAsk를 받은 말풍선, 곧 맨 마지막 말풍선에만 보이고,
  * 누르면 그 질문을 보낸다. 평가와 달리 서버가 기록을 남기지 못하는 동안에도 뜬다.
+ *   - 모델의 제안이 하나도 오지 않은 답변에는 같은 자리에 같은 모양으로 예시 질문이 뜬다 (useChat의 exampleFollowUps).
+ *     누르면 기록에는 "예시 질문"으로 남는다: 챗봇이 권한 질문이 아니라 사이트가 보여 준 질문이기 때문이다 (관리자 화면에서 둘을 가려 본다).
  */
 function MessageBubble({
   message,
@@ -1179,7 +1196,7 @@ function MessageBubble({
   onSiteLink: () => void;
   profilePages?: ChatProfilePages;
   onRate?: (rating: ChatRating | null) => void;
-  onAsk?: (question: string) => void;
+  onAsk?: (question: string, source: ChatQuestionSource) => void;
 }) {
   // 오는 중인 답변은 끝에 걸린, 아직 다 오지 않았을 수 있는 주소를 빼고 보여 준다. 주소가 끝까지 온 뒤에 칩 하나로 나타난다 (pendingLinkStart).
   const streaming = message.role === 'assistant' && message.state === 'streaming';
@@ -1189,7 +1206,11 @@ function MessageBubble({
   // 답변 속의 주소만 링크(아이콘과 이름이 든 칩)로 바꾼다. 방문자가 적은 글은 그대로 둔다.
   const content = message.role === 'assistant' ? <LinkedText text={text} onSiteLink={onSiteLink} profilePages={profilePages} /> : message.content;
   const ratable = message.role === 'assistant' && message.state === 'done' && !!message.answerToken;
-  const followUps = (message.role === 'assistant' && message.state === 'done' && onAsk && message.followUps) || [];
+  const finished = message.role === 'assistant' && message.state === 'done' && !!onAsk;
+  // 모델이 제안한 질문이 있으면 그것을, 하나도 없으면 대신 채워 둔 예시 질문을 보여 준다.
+  const suggested = (finished && message.followUps) || [];
+  const followUps = suggested.length > 0 ? suggested : (finished && message.exampleFollowUps) || [];
+  const followUpSource: ChatQuestionSource = suggested.length > 0 ? 'followUp' : 'example';
 
   return (
     <div>
@@ -1242,7 +1263,7 @@ function MessageBubble({
       {followUps.length > 0 && onAsk && (
         <div role="group" aria-label={t.followUpsLabel} aria-live="off" className={`flex flex-wrap gap-1.5 ${ratable ? 'mt-1' : 'mt-1.5'}`}>
           {followUps.map((question) => (
-            <button key={question} type="button" onClick={() => onAsk(question)} className={QUESTION_CHIP}>
+            <button key={question} type="button" onClick={() => onAsk(question, followUpSource)} className={QUESTION_CHIP}>
               {question}
             </button>
           ))}

@@ -32,6 +32,12 @@ export interface UiMessage {
    * (같은 질문을 다시 제안받지 않기 위해서다). 방문자가 중간에 멈춘 답변에는 없다.
    */
   followUps?: string[];
+  /**
+   * 답변에만 있다. 후속 질문이 하나도 오지 않은 답변 아래에 대신 보여 주는 예시 질문 (exampleFollowUps.ts).
+   * followUps와 함께 있는 일은 없다. 모델이 제안한 것이 아니므로 서버에는 돌려주지 않는다.
+   * 방문자가 중간에 멈춘 답변과 실패한 답변에는 없다.
+   */
+  exampleFollowUps?: string[];
 }
 
 /**
@@ -107,11 +113,12 @@ function isUsage(value: unknown): value is ChatUsage {
 function readSavedMessage(value: unknown): UiMessage | null {
   const saved = value as Partial<UiMessage> | null;
   if (!saved || typeof saved !== 'object') return null;
-  const { role, content, state, failure, answerToken, rating, followUps } = saved;
+  const { role, content, state, failure, answerToken, rating, followUps, exampleFollowUps } = saved;
   if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') return null;
   if (state !== 'done' && state !== 'failed' && state !== 'streaming') return null;
 
   if (state === 'streaming') return content.trim() ? { id: 0, role, content, state: 'done' } : null;
+  const isQuestions = (value: unknown): value is string[] => Array.isArray(value) && value.every((question) => typeof question === 'string');
   return {
     id: 0,
     role,
@@ -120,11 +127,35 @@ function readSavedMessage(value: unknown): UiMessage | null {
     ...(typeof failure === 'string' ? { failure } : {}),
     ...(typeof answerToken === 'string' ? { answerToken } : {}),
     ...(rating === 'up' || rating === 'down' ? { rating } : {}),
-    ...(Array.isArray(followUps) && followUps.every((question) => typeof question === 'string') ? { followUps } : {}),
+    ...(isQuestions(followUps) ? { followUps } : {}),
+    ...(isQuestions(exampleFollowUps) ? { exampleFollowUps } : {}),
   };
 }
 
-export function useChat(endpoint: string) {
+/**
+ * 후속 질문이 없는 답변 아래에 보여 줄 예시 질문을 받아 온다. 고르다가 오류가 나도 답변은 끝까지 받은 것이므로 빈 목록으로 넘어간다
+ * (그대로 두면 다 받은 답변이 실패한 것으로 표시된다).
+ * @param history 이번 질문까지의 대화
+ */
+function pickUnraised(history: readonly UiMessage[], pick: ((raised: string[]) => string[]) | undefined): string[] {
+  if (!pick) return [];
+  const raised = history.flatMap((message) =>
+    message.role === 'user' ? [message.content] : [...(message.followUps ?? []), ...(message.exampleFollowUps ?? [])]
+  );
+  try {
+    return pick(raised);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * @param endpoint 챗봇 API 주소
+ * @param pickExampleFollowUps 답변에 후속 질문이 하나도 붙어 오지 않았을 때, 그 자리에 보여 줄 예시 질문을 고르는 함수 (ChatWidget이 넘긴다).
+ *   이 대화에서 이미 나온 질문(방문자가 보낸 질문과 답변 아래에 보여 주었던 질문)을 받아, 그것과 겹치지 않는 질문을 돌려준다.
+ *   넘기지 않으면 그런 답변 아래는 비어 있다
+ */
+export function useChat(endpoint: string, pickExampleFollowUps?: (raised: string[]) => string[]) {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [busy, setBusy] = useState(false);
   /** 방문자의 오늘 사용량. 서버가 응답마다 알려 준다. 첫 응답을 받기 전에는 모른다 (null). 대화를 지워도 남는다. */
@@ -145,8 +176,11 @@ export function useChat(endpoint: string) {
   const [restored, setRestored] = useState(false);
   /** 지금의 상태. 페이지를 떠날 때 적는 함수가 여기서 읽는다 */
   const latest = useRef({ messages, usage, restored });
+  /** 지금의 pickExampleFollowUps. 답변은 질문을 보낸 한참 뒤에 끝나므로, 끝날 때 여기서 읽는다 */
+  const pickExamples = useRef(pickExampleFollowUps);
   useEffect(() => {
     latest.current = { messages, usage, restored };
+    pickExamples.current = pickExampleFollowUps;
   });
 
   // 페이지가 열리면 적어 둔 대화를 되살린다. 서버에서 그린 화면과 어긋나지 않게, 처음 그린 뒤에 한다.
@@ -218,7 +252,10 @@ export function useChat(endpoint: string) {
     window.addEventListener('beforeunload', noteLeaving);
 
     let received = '';
+    /** 이 답변에 후속 질문이 붙어 왔는지 */
+    let suggested = false;
     try {
+      // 지난 답변의 followUps(모델이 제안했던 질문)만 돌려준다. 대신 채웠던 예시 질문(exampleFollowUps)은 보내지 않는다.
       const request = buildRequestMessages(history.map(({ role, content, followUps }) => ({ role, content, followUps })));
       conversationRef.current ||= newConversationId();
       // followUps: true — 답변 뒤에 후속 질문을 덧붙여 달라고 청한다.
@@ -226,14 +263,20 @@ export function useChat(endpoint: string) {
       const listeners = {
         usage: setUsage,
         answer: (answerToken: string) => patch(answerId, (message) => ({ ...message, answerToken })),
-        followUps: (followUps: string[]) => patch(answerId, (message) => ({ ...message, followUps })),
+        followUps: (followUps: string[]) => {
+          suggested = true;
+          patch(answerId, (message) => ({ ...message, followUps }));
+        },
       };
       for await (const piece of streamChat(endpoint, body, controller.signal, listeners)) {
         received += piece;
         patch(answerId, (message) => ({ ...message, content: message.content + piece }));
       }
       if (!received.trim()) throw new ChatApiError('empty');
-      patch(answerId, (message) => ({ ...message, state: 'done' }));
+      // 끝까지 받았는데 후속 질문이 하나도 없으면, 그 자리를 예시 질문으로 채운다 (exampleFollowUps.ts).
+      // 이 대화에서 이미 나온 질문(방문자가 보낸 질문과 답변 아래에 보여 주었던 질문)은 피한다.
+      const exampleFollowUps = suggested ? [] : pickUnraised(history, pickExamples.current);
+      patch(answerId, (message) => ({ ...message, state: 'done', ...(exampleFollowUps.length > 0 ? { exampleFollowUps } : {}) }));
     } catch (error) {
       if (controller.signal.aborted || leaving) {
         // 사용자가 멈췄거나 페이지를 떠나는 중: 받은 데까지 남긴다. 아무것도 못 받았으면 빈 말풍선을 지운다.

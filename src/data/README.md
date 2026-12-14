@@ -144,6 +144,8 @@ YAML·갤러리·프로필 사진 모두 배포 단위로만 바뀐다. 그 전�
 
 대화창의 전구 버튼을 누르면 뜨는 예시 질문은 `src/data/chat-examples.yaml`에 적는다. 챗봇에 주는 글(6))과는 다른 파일이고, 모델에는 보내지 않는다. 방문자가 예시를 누르면 그 질문이 직접 적은 질문처럼 보내질 뿐이다.
 
+같은 질문들이 답변 아래에도 뜰 수 있다. 챗봇이 답변과 함께 내놓는 후속 질문이 하나도 오지 않았을 때, 대화창이 이 풀에서 둘을 골라 그 자리에 보여 준다 (`src/components/Chat/exampleFollowUps.ts`. 자세한 것은 `src/components/Chat/README.md` 11)). 그래서 여기에 적는 질문은 어떤 대화 뒤에 나와도 어색하지 않게, 앞의 이야기 없이도 뜻이 통하는 질문이어야 한다.
+
 | 단계 | 하는 곳 |
 | --- | --- |
 | 1. yaml을 읽고 쓸 수 없는 질문을 걸러 낸다 | `src/data/loaders/chatExamplesLoader.ts`. `getChatExamples()`로 내보낸다 |
