@@ -105,7 +105,7 @@ categories:
   # ------------------------------------------------------------------------------
   # 연구실 주제와 멤버들의 관심 분야(프로필 yaml의 interests)에 나오는 용어를 묻는다.
   # 용어의 뜻은 모델이 원래 아는 지식으로 설명하고, 연구실에서 그 주제를 다루는지는 연구실 정보로 답한다.
-  # chat.yaml의 "Keywords (연구 키워드) 10가지"에 든 용어(PFN, JEPA, Test-time training 등)는 뜻도 거기 적혀 있어 그대로 답한다.
+  # chat.yaml의 "Keywords (연구 키워드) 12가지"에 든 용어(PFN, JEPA, Test-time training 등)는 뜻도 거기 적혀 있어 그대로 답한다.
   # 용어를 적는 법 (2026-12에 정함)
   #   - 약어와 이름은 그대로 적는다 (GNN, RAG, GraphRAG, LLM).
   #   - 한글 표기가 널리 쓰이는 용어는 한글 표현과 영어 표현을 한 항목에 묶어 적는다: [한글 질문, 영어 질문].
@@ -136,13 +136,14 @@ categories:
       - Graph tokenization이 뭐예요?
       - Agentic memory가 뭐예요?
       - Self-evolving agent가 뭐예요?
+      - Agentic RAG가 뭐예요?
       - [지식그래프가 뭐예요?, Knowledge graph가 뭐예요?]
       - [링크 예측이 뭐예요?, Link prediction이 뭐예요?]
       - [그래프 임베딩이 뭐예요?, Graph embedding이 뭐예요?]
       - [지식 증류가 뭐예요?, Knowledge distillation이 뭐예요?]
       - [설명 가능한 추천이 뭐예요?, Explainable recommendation이 뭐예요?]
       - [그래프 머신러닝이 뭐예요?, Graph machine learning이 뭐예요?]
-      - [뉴로 심볼릭 AI가 뭐예요?, Neuro-symbolic AI가 뭐예요?]
+      - [뉴로심볼릭 추론이 뭐예요?, Neuro-symbolic reasoning이 뭐예요?]
       - [동적 그래프가 뭐예요?, Dynamic graph가 뭐예요?]
       - [이종 그래프가 뭐예요?, Heterogeneous graph가 뭐예요?]
       - [그래프 이상탐지가 뭐예요?, Graph anomaly detection이 뭐예요?]
