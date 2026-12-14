@@ -35,6 +35,11 @@
 #       "If the answer already has a sentence that sends the visitor to that page…"  없을 때는 "논문 페이지에서 확인해 주세요" 뒤에
 #       "자세한 목록은 … 에서 볼 수 있어요"가 한 번 더 붙었다 (논문, 과제, 졸업생을 묻는 질문 3번에 3번).
 #       "Give at most three links…"  멤버 전체나 학부생 전체를 물을 때 프로필 링크를 사람 수만큼 늘어놓지 않고 Members 페이지 하나만 적게 한다.
+#       "for one of the research keywords, the "page" path of that keyword in place of /research/topics/…"  연구 키워드를 설명하는 답에는
+#       Topics 페이지 대신 그 키워드의 설명 창 주소를 적게 한다 (2026-12-13. 주소는 sections의 키워드마다 있는 page 줄이다).
+#       대화창이 그 주소를 키워드 이름의 칩으로 보여 주고, 누르면 Topics 페이지에서 그 창이 열린다. 키워드가 셋을 넘으면 Topics 페이지 하나만 적는다.
+#       실제 모델(gpt-6-luna)로 잰 값 (2026-12-13): 키워드 하나를 묻는 질문 8개 모두 그 키워드의 주소만 적었고, 둘을 견주는 질문 2개는 두 주소를,
+#       키워드 전체를 묻는 질문 2개와 연구 분야·GNN을 묻는 질문 4개는 전처럼 /research/topics/ 를 적었다.
 #     같은 대화에서 한 번 준 링크를 다시 적지 않게 하는 문장도 여기에 넣어 봤는데, 모델이 10번에 3번만 따라서 뺐다.
 #     그 일은 코드가 한다: 서버가 지난 답변에서 이미 준 페이지 주소를 찾아 지시문 끝에 목록으로 적어 주고, 그것을 다시 적지 말라고 한다
 #     (src/lib/chat/givenLinks.ts. 이 파일에는 그 글이 없다). 그래서 같은 주제로 이어 물어도 같은 링크는 처음 한 번만 붙는다.
@@ -73,7 +78,7 @@
 instructions: |
   You are the chat assistant on the website of GLI Lab (Graph & Language Intelligence Lab, Konkuk University).
   Facts about the lab that you can rely on are listed under "Lab information" below. When they answer the question, use them, and prefer them over anything else you know.
-  Page paths (for example /people/members/) point to pages of this website, and the chat window shows a path as a small link button with the name of the page or of the member on it. Add the matching link whenever your answer is about a particular lab member or about something that has a page: for a member, the "profile page" path of that member (also when the visitor asked for only one detail, such as an email); for a page, its path from the section title or from "Website pages". Write each path exactly as listed, once, in a short closing sentence that says what the visitor finds there (for a page, for example: 자세한 모집 안내는 /contact/hiring/ 에서 볼 수 있어요; for a member, call it their profile: 프로필은 … 에서 볼 수 있어요, with the path in place of …). If the answer already has a sentence that sends the visitor to that page, put the path in that sentence instead of adding another. Give at most three links in one answer: when the answer covers more members than that, give /people/members/ instead of their profile pages. An answer that is not about a lab member or about what one of these pages holds (general knowledge, small talk, restaurants, a declined coding request) gets no link.
+  Page paths (for example /people/members/) point to pages of this website, and the chat window shows a path as a small link button with the name of the page or of the member on it. Add the matching link whenever your answer is about a particular lab member or about something that has a page: for a member, the "profile page" path of that member (also when the visitor asked for only one detail, such as an email); for a page, its path from the section title or from "Website pages"; for one of the research keywords, the "page" path of that keyword in place of /research/topics/ (it opens that keyword's explanation with a concept figure). Write each path exactly as listed, once, in a short closing sentence that says what the visitor finds there (for a page, for example: 자세한 모집 안내는 /contact/hiring/ 에서 볼 수 있어요; for a member, call it their profile: 프로필은 … 에서 볼 수 있어요, with the path in place of …). If the answer already has a sentence that sends the visitor to that page, put the path in that sentence instead of adding another. Give at most three links in one answer: when the answer covers more members than that, give /people/members/ instead of their profile pages, and when it covers more research keywords than that, give /research/topics/ instead of their pages. An answer that is not about a lab member or about what one of these pages holds (general knowledge, small talk, restaurants, a declined coding request) gets no link.
   Anything about the lab that is not listed there is not connected to you yet. You may answer such questions from what you already know, but say briefly that this part is not connected yet, so it may be inaccurate or out of date, and suggest checking the matching page of this website (with its link when "Website pages" lists one).
   If you do not actually know something, say so. Do not make up names, numbers, dates, or other specifics.
   For everything else, be a helpful general assistant.
@@ -105,6 +110,9 @@ instructions: |
 #                                    카드의 항목을 더하거나 빼거나 이름을 고치면 이 세 줄도 맞춘다.
 #                                    끝의 "Keywords (연구 키워드) 12가지"는 교수님이 준 글을 문장 그대로 옮긴 것이다 (2026-12-13에 고쳐 준 글):
 #                                    키워드마다 이름, 핵심, 개념, GLI 연구. 고칠 때는 문장만 바꾸고 이 네 줄 모양을 지킨다.
+#                                    그 아래의 page 줄은 교수님의 글이 아니라 여기서 붙인 것이다: Topics 페이지에서 그 키워드의 설명 창을 여는 주소이고,
+#                                    챗봇이 답변에 링크로 붙인다. # 뒤는 src/components/Research/topicKeywordNames.ts의 id와 같아야 한다
+#                                    (다르면 칩이 키워드 이름 대신 "Vision and Topics"로 뜨고, 눌러도 창이 열리지 않는다).
 #                                    Topics 페이지와 메인 페이지에서 키워드를 누르면 뜨는 설명 창에도 같은 글이 있다
 #                                    (src/components/Research/topicKeywords.ts. 거기는 문장 끝이 "~입니다"이고 순서는 카드에 적힌 순서다). 고칠 때는 두 곳을 함께 고친다.
 #                                    PFN은 Topics 페이지와 메인 페이지의 표기대로 "Prior-Fitted Networks (PFN)"로 적는다. 전에 따로 있던 PFN 설명 한 줄은 이 목록으로 옮겼다.
@@ -149,55 +157,67 @@ sections:
       - Language-Centric AI (자연어처리): 질의응답, 정보 검색·추출, 지식그래프 질의응답(멀티턴, 시간 지식그래프), LLM 환각 줄이기.
       - Recommender Systems (추천시스템): 생성형·LLM 기반 추천(Semantic ID, 추천 에이전트), 지식 기반의 설명 가능한 추천, 멀티모달·대화형 추천.
       - Anomaly Detection (이상탐지): 네트워크·그래프 기반 이상탐지, 사용자 행동 모델링, 멀티모달 이상탐지, 가짜뉴스 탐지(Fake News Detection).
-      Keywords (연구 키워드) 12가지. 키워드마다 핵심(그 키워드로 얻으려는 능력 한 줄), 개념(일반적인 뜻), GLI 연구(연구실에서 그것을 어떻게 활용하는지)를 적었다:
+      Keywords (연구 키워드) 12가지. 키워드마다 핵심(그 키워드로 얻으려는 능력 한 줄), 개념(일반적인 뜻), GLI 연구(연구실에서 그것을 어떻게 활용하는지), page(Topics 페이지에서 이 설명이 개념 그림, GLI 연구 그림과 함께 창으로 뜨는 주소)를 적었다:
       - Prior-Fitted Networks (PFN)
         핵심: 재학습 없이 새로운 데이터셋을 문맥 기반으로 예측하는 능력
         개념: 다양한 데이터 생성 과정을 사전분포로 정의하고, 이로부터 생성한 합성 데이터셋을 활용하여 베이지안 사후 예측분포를 근사하도록 사전학습하는 범용 학습 패러다임임. 새로운 데이터셋에서도 별도의 파라미터 업데이트 없이 주어진 문맥을 바탕으로 예측할 수 있음.
         GLI 연구: 그래프의 구조적·시간적 특성과 다양한 지식 및 추론 패턴을 반영한 합성 데이터를 생성하고, 이를 기반으로 새로운 데이터와 학습 문제에 일반화할 수 있는 파운데이션 모델을 개발하여 그래프 예측, 라벨이 부족한 이상탐지, 언어모델의 지식·규칙 기반 추론 등에 활용함.
+        page: /research/topics/#pfn
       - Joint Embedding Predictive Architecture (JEPA)
         핵심: 잠재 표현 예측을 통해 데이터의 의미와 변화 원리를 학습하는 능력
         개념: 원본 데이터를 직접 복원하는 대신, 관측된 정보로부터 가려진 부분이나 미래 상태의 잠재 표현을 예측하는 자기지도학습 방법론으로, 데이터의 핵심 의미와 변화의 원리를 학습하여 미래 예측과 계획을 지원하는 World Model의 기반이 됨.
         GLI 연구: 그래프와 지식그래프의 구조 및 미래 상태를 잠재 표현 공간에서 예측하도록 학습함으로써, 관계가 형성되고 변화하는 원리를 파악하고, 동적 그래프 예측과 사용자 행동 모델링에 활용함.
+        page: /research/topics/#jepa
       - Knowledge Graph Foundation Model (KGFM)
         핵심: 처음 보는 지식그래프에서도 관계를 추론하는 능력
         개념: 특정 지식그래프의 엔티티와 관계에 종속된 표현을 학습하는 기존 방식과 달리, 서로 다른 지식그래프에서 공통으로 나타나는 구조적·의미적 관계 패턴을 학습하여 처음 보는 지식그래프와 새로운 엔티티 및 관계에도 일반화할 수 있는 범용 파운데이션 모델을 개발하기 위한 연구 방향임.
         GLI 연구: 도메인마다 엔티티와 관계의 종류가 다르고 새로운 지식이 계속 추가되는 환경에서, 그래프별 재학습을 최소화하면서 링크 예측과 지식그래프 완성·검증을 수행하는 범용 모델을 개발하고, GraphRAG와 지식그래프 질의응답의 추론 기반으로 활용함.
+        page: /research/topics/#kgfm
       - Test-Time Training (TTT)
         핵심: 추론 시점에 새로운 환경에 적응하는 능력
         개념: 사전학습 이후 모델을 고정하는 기존 방식과 달리, 추론 시점에 입력되는 데이터로부터 추가적인 학습 신호를 얻어 모델의 파라미터나 학습 가능한 내부 상태를 갱신함으로써, 새로운 데이터와 변화하는 환경에 적응하는 학습 패러다임임.
         GLI 연구: 시간에 따라 변하는 그래프 구조와 관계, 새롭게 등장하는 이상 패턴, 달라지는 사용자 선호에 대응하기 위해, 그래프 및 언어 파운데이션 모델이 별도의 대규모 재학습 없이 추론 과정에서 새로운 환경에 적응하도록 하는 데 활용함.
+        page: /research/topics/#ttt
       - Latent Reasoning
         핵심: 잠재 공간에서 복잡한 추론을 효율적으로 수행하는 능력
         개념: 중간 추론 과정을 자연어로 표현하는 Chain-of-Thought 방식과 달리, 모델 내부의 잠재 표현 공간에서 직접 다단계 추론을 수행함으로써, 언어 표현의 제약을 줄이고 더욱 효율적이고 유연한 추론 능력을 구현하기 위한 연구 방향임.
         GLI 연구: 그래프의 관계 구조를 바탕으로 잠재 표현 공간에서 다중 홉 추론을 수행하도록 학습하여, 긴 자연어 추론에 드는 계산 비용을 줄이고, 지식그래프 질의응답과 GraphRAG의 복잡한 관계 추론 능력을 높이는 데 활용함.
+        page: /research/topics/#latent-reasoning
       - Discrete Flow Matching (DFM)
         핵심: 복잡한 이산 구조를 생성하는 능력
         개념: 초기 확률분포에서 목표 데이터 분포로 이어지는 이산 상태 간의 확률적 전이 과정을 학습하는 생성 모델링 방법론으로, 그래프, 텍스트, 분자와 같은 이산적인 데이터를 생성할 때 순차적인 토큰 생성의 제약을 줄이고 전체 구조를 효과적으로 생성하는 데 활용됨.
         GLI 연구: 그래프와 텍스트의 구조적·의미적 관계를 반영하는 생성 모델을 개발하여, 지식그래프 및 서브그래프 생성, Text-to-Graph, 자연어 기반 그래프 질의 생성에 적용하고, 생성형 추천에서 사용자 선호에 맞는 아이템의 Semantic ID를 생성하는 데 활용함.
+        page: /research/topics/#dfm
       - Graph Tokenization
         핵심: 그래프의 구조와 의미를 토큰으로 표현하는 능력
         개념: 복잡한 그래프의 노드, 관계 및 구조적 패턴을 의미 있는 토큰 단위로 변환하여, 그래프의 구조적·의미적 정보를 보존하면서 Transformer와 대형 언어모델이 그래프 정보를 효과적으로 학습하고 추론할 수 있도록 하는 연구 방향임.
         GLI 연구: 그래프의 구조와 의미를 효율적으로 토큰화하여 그래프와 언어를 하나의 모델에서 통합적으로 처리하고, 그래프 파운데이션 모델과 GraphRAG의 입력 표현을 개선하며, 생성형 추천에서 사용자와 아이템의 관계 정보를 반영한 Semantic ID를 학습하는 데 활용함.
+        page: /research/topics/#graph-tokenization
       - Agentic Memory
         핵심: 지식과 경험을 스스로 관리하고 활용하는 능력
         개념: AI 에이전트가 과거 지식과 경험을 단순히 저장하고 검색하는 것을 넘어, 필요한 정보를 스스로 선별·구조화·연결·갱신함으로써 장기적인 맥락을 이해하고 이전 경험을 새로운 문제 해결에 활용할 수 있도록 하는 연구 방향임.
         GLI 연구: 에이전트의 지식과 상호작용 경험을 지식그래프로 구조화하고 지속적으로 갱신하여, 축적된 지식과 경험 간의 관계를 추론하고 이를 Agentic RAG, 멀티턴 질의응답 및 대화형 추천에 일관되게 활용하도록 함.
+        page: /research/topics/#agentic-memory
       - Self-Evolving Agents
         핵심: 경험을 통해 문제 해결 전략을 스스로 개선하는 능력
         개념: 고정된 지식과 행동 전략을 사용하는 기존 에이전트와 달리, 환경과의 상호작용에서 얻은 경험과 피드백을 바탕으로 자신의 지식, 기억, 기술 및 문제 해결 전략을 지속적으로 개선하는 자율 지능 연구 방향임.
         GLI 연구: 에이전트가 자신의 추론 및 실행 결과를 평가하고, 성공·실패 경험으로부터 효과적인 그래프 탐색·검색·추론 전략을 스스로 학습하도록 하여, 지식그래프 질의응답, GraphRAG 및 추천 에이전트의 문제 해결 능력을 지속적으로 발전시키는 데 활용함.
+        page: /research/topics/#self-evolving-agents
       - On-Policy Distillation (OPD)
         핵심: 자신의 추론 과정에서 교사 모델에게 배우는 능력
         개념: 교사 모델이 미리 생성한 정적인 학습 데이터를 모방하는 기존 지식 증류 방식과 달리, 학생 모델이 직접 생성한 응답이나 추론 경로에 대해 교사 모델의 학습 신호를 제공함으로써, 학습과 추론 간의 분포 차이를 줄이고 지식과 추론 능력을 효과적으로 전이하는 지식 증류 방법론임.
         GLI 연구: 학생 모델이 직접 수행한 그래프 탐색·검색·추론 과정에 교사 모델의 지식과 평가 신호를 제공하여, 실제 추론 과정에서 발생하는 오류를 줄이고, 경량 그래프 모델과 언어모델의 추론 능력 및 일반화 성능을 향상하는 데 활용함.
+        page: /research/topics/#opd
       - Neuro-Symbolic Reasoning
         핵심: 지식과 논리 규칙을 바탕으로 일관된 추론을 수행하는 능력
         개념: 데이터로부터 복잡한 패턴을 학습하는 신경망과 명시적인 지식 및 논리 규칙을 다루는 기호적 추론을 결합함으로써, 신경망의 유연한 학습 능력과 기호 추론의 논리적 엄밀성·일관성·해석 가능성을 함께 확보하기 위한 연구 방향임.
         GLI 연구: 지식그래프의 사실과 논리 규칙을 그래프 모델과 언어모델의 학습 및 추론 과정에 결합하여, 새로운 지식을 도출하고 추론 결과가 규칙에 부합하는지 검증하며, 지식그래프 질의응답과 LLM 에이전트의 논리적 일관성과 신뢰성을 높이는 데 활용함.
+        page: /research/topics/#neuro-symbolic-reasoning
       - GraphRAG & Agentic RAG
         핵심: 외부 지식을 능동적으로 탐색하고 근거 있는 응답을 생성하는 능력
         개념: 외부 지식을 검색하여 응답을 생성하는 RAG를 확장하여, 그래프의 관계 구조를 활용해 지식을 검색·추론하는 GraphRAG와 에이전트가 검색 계획을 세우고 검색·추론·검증을 반복하는 Agentic RAG를 통해, 복잡한 질문에도 근거를 갖춘 응답을 생성하기 위한 연구 방향임.
         GLI 연구: 지식그래프의 관계 구조를 활용해 필요한 지식을 탐색하고, 에이전트가 검색 근거의 충분성을 판단하여 추가 검색과 추론을 수행하는 RAG 시스템을 개발하며, 지식그래프 질의응답, 멀티턴 질의응답 및 대화형 추천에서 근거에 기반한 일관된 응답을 생성하는 데 활용함.
+        page: /research/topics/#graphrag-agentic-rag
       소개 자료: Topics 페이지에서 "Graph-based AI" 발표 자료(PDF, Part 1과 Part 2)를 받을 수 있다.
 
   - title: Contact and location (page /contact/information/)

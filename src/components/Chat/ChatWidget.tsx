@@ -166,11 +166,15 @@ export default function ChatWidget({
   // 좁은 화면(폰)에서는 대화창이 화면을 거의 다 덮는다. 열려 있는 동안 뒤의 페이지가 손가락을 따라 움직이지 않게 스크롤을 잠근다.
   // 사이트의 다른 모달(갤러리, 프로필)과 같은 방법이다. 잠그기 전의 값을 기억했다가 그대로 되돌려, 모달 위에서 열고 닫아도 모달의 잠금을 풀지 않는다.
   // 화면을 돌리거나 창 폭을 바꿔 넓은 화면이 되면 잠금이 풀린다 (narrow가 바뀐다).
+  // 대화창이 열려 있는 사이에 페이지의 창(<dialog>)이 열렸으면 풀지 않는다. 답변 속의 연구 키워드 칩을 누르면 대화창이 닫히는 움직임이
+  // 끝나기 전에 키워드 설명 창이 먼저 열려 스크롤을 잠그는데, 여기서 옛 값으로 되돌리면 그 창이 떠 있는 동안 뒤의 페이지가 움직인다.
+  // 그때의 잠금은 그 창의 것이고, 그 창이 닫히면서 푼다 (src/components/Research/TopicKeywordDialog.tsx).
   useEffect(() => {
     if (!open || hidden || !narrow) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      if (document.querySelector('dialog[open]')) return;
       document.body.style.overflow = previous;
     };
   }, [open, hidden, narrow]);

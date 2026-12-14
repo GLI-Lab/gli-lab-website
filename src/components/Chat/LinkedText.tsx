@@ -10,6 +10,7 @@ import {
   LuGlobe,
   LuGraduationCap,
   LuImages,
+  LuInfo,
   LuLibrary,
   LuLink,
   LuLinkedin,
@@ -24,6 +25,7 @@ import {
   LuUsersRound,
 } from 'react-icons/lu';
 
+import { isTopicKeywordId, shortTopicKeywordName } from '@/components/Research/topicKeywordNames';
 import type { ChatProfilePages } from '@/data/loaders/types';
 
 /**
@@ -36,6 +38,7 @@ import type { ChatProfilePages } from '@/data/loaders/types';
  * 링크는 주소 글자에 밑줄을 긋는 대신 "아이콘 + 이름"이 든 작은 칩으로 그린다 (LinkChip). 주소는 화면에 적지 않고,
  * 마우스를 올리면 뜬다 (title). 아이콘과 이름은 주소만 보고 정한다 (describeLink). 모델이 적는 글은 전과 같이 주소뿐이다.
  *   - 사이트 페이지: 메뉴에 적힌 페이지 이름과 그 페이지의 아이콘 (SITE_PAGES). 멤버의 프로필 페이지는 그 멤버의 이름이다.
+ *     연구 키워드의 설명 창(/research/topics/#jepa)은 (i) 아이콘과 그 키워드의 짧은 이름(JEPA)이다. 누르면 Topics 페이지에서 그 창이 열린다.
  *   - 바깥 주소: GitHub, LinkedIn, Google Scholar는 그 서비스의 아이콘과 계정 이름, 그 밖에는 지구본 아이콘과 "호스트/경로"다.
  *
  * 사이트 경로는 SITE_SECTIONS의 이름으로 시작하는 것만 링크로 만든다. 챗봇은 일반 질문에도 답하므로,
@@ -166,9 +169,14 @@ function decode(text: string): string {
   }
 }
 
+/** 연구 키워드의 설명 창이 있는 페이지 (끝의 "/" 없이). 창을 여는 주소는 이 경로에 #id를 붙인 것이다 (src/components/Research/TopicKeywordDialog.tsx) */
+const TOPIC_KEYWORD_PAGE = '/research/topics';
+
 /**
  * 사이트 경로의 아이콘과 이름.
  *   - 멤버의 프로필 페이지 (profilePages에 있는 경로): 사람 아이콘과 그 멤버의 이름. 한글이 든 답변에는 한국어 이름, 아니면 영어 이름이다.
+ *   - 연구 키워드의 설명 창 (/research/topics/#jepa): (i) 아이콘과 그 키워드의 짧은 이름. Topics 페이지와 메인 페이지의 카드에서 키워드 옆에 붙는 (i)와 같은 표시다.
+ *     # 뒤가 키워드 id가 아니면 (모델이 없는 id를 적은 경우) 아래의 페이지 칩이 된다: 누르면 Topics 페이지만 열린다.
  *   - SITE_PAGES에 있는 페이지와 그 아래의 경로: 그 페이지의 아이콘과 이름.
  *   - 그 밖 (/people/ 처럼 페이지가 아닌 경로): 링크 아이콘과 경로 그대로.
  */
@@ -176,6 +184,9 @@ function describePath(path: string, korean: boolean, profilePages: ChatProfilePa
   const page = path.replace(/[#?].*$/, '').replace(/\/+$/, '');
   const person = profilePages[page];
   if (person) return { Icon: LuUserRound, label: (korean && person.ko) || person.en || person.ko };
+
+  const anchor = path.includes('#') ? decode(path.slice(path.indexOf('#') + 1)) : '';
+  if (page === TOPIC_KEYWORD_PAGE && isTopicKeywordId(anchor)) return { Icon: LuInfo, label: shortTopicKeywordName(anchor) };
 
   for (let at = page; at; at = at.slice(0, at.lastIndexOf('/'))) {
     const known = SITE_PAGES[at];
@@ -233,6 +244,20 @@ function LinkChipContent({ Icon, label }: LinkLook) {
   );
 }
 
+/**
+ * 지금 보고 있는 페이지 안의 # 주소(/research/topics/ 에서 누른 /research/topics/#jepa)이면 브라우저가 하는 방식으로 옮기고 true를 돌려준다.
+ * Next의 Link는 같은 페이지 안의 # 이동에서 주소만 바꾸고(history.pushState) hashchange를 알리지 않는다. 연구 키워드 설명 창은
+ * hashchange를 듣고 열리므로, 그대로 두면 Topics 페이지에서 키워드 칩을 눌러도 창이 열리지 않는다 (다른 페이지에서 누르면 페이지가 새로 그려지면서 열린다).
+ * 그래서 이 경우에는 Link의 이동을 막고 location.hash를 고친다: 보통의 <a href="#jepa">를 누른 것과 같아져 hashchange가 나고 방문 기록도 한 칸 쌓인다.
+ */
+function jumpWithinPage(path: string): boolean {
+  const target = new URL(path, window.location.href);
+  const sameFolder = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  if (!target.hash || !sameFolder(target.pathname, window.location.pathname)) return false;
+  window.location.hash = target.hash;
+  return true;
+}
+
 /** 프로필 페이지의 이름을 받지 못했을 때 쓰는 빈 목록 */
 const NO_PROFILE_PAGES: ChatProfilePages = {};
 
@@ -258,7 +283,17 @@ export default function LinkedText({
         if (part.kind === 'path') {
           return (
             // prefetch={false}: 칩이 화면에 보일 때마다 그 페이지를 미리 받지 않는다 (마우스를 올리면 받는다).
-            <Link key={index} href={part.text} prefetch={false} onNavigate={onSiteLink} title={part.text} className={LINK_CHIP}>
+            <Link
+              key={index}
+              href={part.text}
+              prefetch={false}
+              onNavigate={(event) => {
+                if (jumpWithinPage(part.text)) event.preventDefault();
+                onSiteLink?.();
+              }}
+              title={part.text}
+              className={LINK_CHIP}
+            >
               <LinkChipContent {...describePath(part.text, korean, profilePages)} />
             </Link>
           );

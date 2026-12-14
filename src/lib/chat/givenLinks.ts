@@ -25,26 +25,41 @@ import type { ChatMessage } from './contract';
  *
  * "지난 답변"은 요청에 실려 온 것까지다. 대화가 길어지면 위젯이 오래된 메시지부터 빼고 보내므로
  * (contract.ts의 CHAT_LIMITS), 그렇게 빠진 답변에서 준 링크는 다시 나올 수 있다.
+ *
+ * 페이지 안의 한 곳을 가리키는 주소(/research/topics/#jepa. 연구 키워드의 설명 창)는 그 페이지의 주소(/research/topics/)와 다른 링크로 센다.
+ * 대화창에서도 서로 다른 칩이고 (키워드 이름이 적힌 칩과 페이지 이름이 적힌 칩), 누르면 열리는 것도 다르다.
+ * 그래서 Topics 페이지 링크를 받은 뒤에 JEPA를 물으면 JEPA 창의 링크는 나올 수 있고, JEPA를 이어 물으면 그 링크는 다시 나오지 않는다.
  */
 
 // 경로의 한 구간에 쓰이는 글자. 한글은 들어 있지 않아서 "…/에서 볼 수 있어요"처럼 조사가 바로 붙어도 경로가 거기서 끝난다.
 const SEGMENT = '[A-Za-z0-9._~%-]+';
-const PATH_PATTERN = new RegExp(`/${SEGMENT}(?:/${SEGMENT})*/?`, 'g');
+// 끝의 "#이름"은 페이지 안의 한 곳이다 (/research/topics/#jepa). 있으면 함께 읽는다.
+const PATH_PATTERN = new RegExp(`/${SEGMENT}(?:/${SEGMENT})*/?(?:#${SEGMENT})?`, 'g');
 
 /** 경로 바로 앞에 이런 글자가 있으면 다른 주소나 낱말의 일부다 (https://github.com/…, TCP/IP). 경로로 치지 않는다. */
 const GLUED_BEFORE = /[A-Za-z0-9_.\-~/:@%#?=&]/;
 
-/** 글에 적힌 경로들. 끝의 "/"와 마침표는 뗀다 ("/research/topics/." → "/research/topics"). 같은 페이지를 한 가지 모양으로 견주기 위해서다. */
-function pathsIn(text: string): string[] {
-  const paths: string[] = [];
+/** 글에 적힌 경로 하나: 페이지(끝의 "/" 없이)와, 있으면 그 안의 한 곳("#" 없이) */
+type PagePath = { page: string; anchor: string };
+
+/**
+ * 글에 적힌 경로들. 끝의 "/"와 마침표는 뗀다 ("/research/topics/." → "/research/topics", "/research/topics/#jepa." → 그 페이지의 "jepa").
+ * 같은 주소를 한 가지 모양으로 견주기 위해서다 ("/research/topics#jepa"와 "/research/topics/#jepa"는 같은 곳이다).
+ */
+function pathsIn(text: string): PagePath[] {
+  const paths: PagePath[] = [];
   for (const match of text.matchAll(PATH_PATTERN)) {
     const start = match.index ?? 0;
     if (start > 0 && GLUED_BEFORE.test(text[start - 1])) continue;
-    const path = match[0].replace(/[/.]+$/, '');
-    if (path) paths.push(path);
+    const [before, after = ''] = match[0].split('#');
+    const page = before.replace(/[/.]+$/, '');
+    if (page) paths.push({ page, anchor: after.replace(/\.+$/, '') });
   }
   return paths;
 }
+
+/** 견줄 때 쓰는 한 줄 모양이자 지시문에 적는 모양: "/research/topics/", "/research/topics/#jepa" (연구실 정보에 적힌 모양) */
+const written = ({ page, anchor }: PagePath) => (anchor ? `${page}/#${anchor}` : `${page}/`);
 
 /**
  * 지시문에 적는 주소의 최대 개수. 넘으면 가장 나중에 나온 것들을 남긴다.
@@ -60,6 +75,9 @@ const MAX_GIVEN_LINKS = 12;
  * 이렇게 하면 지시문에 이미 있는 글자만 다시 적히므로 요청에 무엇을 적어 보내도 지시문에 새 글이 들어가지 않는다.
  * 바깥 주소(https://…)는 넣지 않는다. GitHub 주소처럼 방문자가 물어서 답한 내용이지 덧붙인 안내가 아니다.
  *
+ * "#" 뒤가 재료에 없는 이름이면 (모델이 없는 키워드 주소를 지어 적은 경우) 그 페이지의 주소를 준 것으로 친다:
+ * 대화창이 그것을 페이지 칩으로 보여 주고, 누르면 그 페이지가 열리기 때문이다 (src/components/Chat/LinkedText.tsx의 describePath).
+ *
  * @param messages 요청에 실려 온 대화 (이번 질문 포함)
  * @param known 지시문의 재료가 되는 글들. 여기에 적힌 경로만 주소로 친다
  */
@@ -67,11 +85,14 @@ export function givenLinks(messages: readonly ChatMessage[], known: readonly (st
   const answers = messages.filter((message) => message.role === 'assistant');
   if (answers.length === 0) return [];
 
-  const knownPaths = new Set(known.flatMap((text) => (text ? pathsIn(text) : [])));
+  const knownPaths = new Set(known.flatMap((text) => (text ? pathsIn(text).map(written) : [])));
   const given = new Set<string>();
   for (const answer of answers) {
     for (const path of pathsIn(answer.content)) {
-      if (knownPaths.has(path)) given.add(`${path}/`);
+      const whole = written(path);
+      const pageOnly = written({ page: path.page, anchor: '' });
+      if (knownPaths.has(whole)) given.add(whole);
+      else if (knownPaths.has(pageOnly)) given.add(pageOnly);
     }
   }
   return [...given].slice(-MAX_GIVEN_LINKS);
@@ -88,6 +109,9 @@ export function givenLinks(messages: readonly ChatMessage[], known: readonly (st
  *     답하지 못할 때에만 ("최근 논문 하나만 알려줘") 그 페이지를 말로 가리키게 한다.
  *   - "Do not put another link in its place…": 없을 때는 같은 자리에 다른 링크(교수님의 프로필)를 대신 넣은 답이 한 번 있었다.
  *     주제가 다른 페이지나 다른 멤버로 넘어가면 그 링크는 전처럼 적는다.
+ *   - "A path that ends in #name…" (2026-12-13): 연구 키워드의 설명 창 주소(/research/topics/#jepa)를 그 페이지의 주소와 다른 링크로 보게 한다.
+ *     없을 때는 Topics 페이지 링크를 받은 뒤에 JEPA를 물으면 JEPA 창의 링크가 2번에 1번만 나왔다 (모델이 같은 페이지로 보았다). 넣은 뒤에는 3번에 3번.
+ *     그 뒤에 같은 키워드를 이어 물으면 다시 적지 않았다 (5번에 5번). 키워드 링크 뒤에 다른 키워드를 물으면 그 키워드의 링크가 나왔다 (2번에 2번. 이것은 이 문장을 넣기 전에 잰 값이다).
  *   - "Exception: …": 방문자가 링크를 달라고 하거나 어디서 볼 수 있는지 물으면 다시 적는다.
  * 지시문의 맨 끝에 둔다: 후속 질문 규칙 앞에 두었을 때는 링크가 다시 붙는 답이 한 번 나왔고 (14개 중 1개), 프롬프트 캐시에도 맨 끝이 낫다.
  *
@@ -99,6 +123,7 @@ export function givenLinksInstructions(links: readonly string[]): string {
     `Your earlier answers in this conversation already gave these links: ${links.join(', ')}`,
     'The visitor already has them. This takes priority over every rule above that adds a link or points to a page: do not write any of these paths again, even when this answer is again about that same page or member, and do not end the answer with a sentence that sends the visitor to one of those pages, whether it names the path or only the page (such as 자세한 내용은 … 에서 볼 수 있어요). The one case where you may mention such a page, in words and without the path, is when you cannot answer because its content is not connected to you.',
     'Do not put another link in its place. A link that is not in this list is added only when this answer is about a different page or a different member than the earlier answers.',
+    'A path that ends in #name (one item on a page) counts as a different link from the page itself and from the other items on it: when this answer is about that item and its path is not in this list, add it.',
     "Exception: when the visitor's latest message asks for the link itself or asks where something can be found, give the link again.",
   ].join('\n');
 }
