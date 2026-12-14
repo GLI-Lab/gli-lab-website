@@ -9,6 +9,8 @@ import { GalleryGrid, getGalleryItems } from "@/components/Gallery";
 import { getNews, getPapers, getPatents, getProfileLinks, getProjects, getSeminars } from "@/data/loaders";
 import { buildPublicationPreviews } from "@/components/Publication/publicationPreview";
 import { buildProjectPreviews } from "@/components/Research/projectPreview";
+import { TopicKeywordDialog } from "@/components/Research/TopicKeywordDialog";
+import { TopicKeywordIcon } from "@/components/Research/TopicKeywordIcon";
 import NewsPopup from "@/components/NewsPopup";
 import { getNewsMarkupAlerts } from "@/lib/newsPaper";
 
@@ -17,34 +19,59 @@ import { getNewsMarkupAlerts } from "@/lib/newsPaper";
  * 이름과 묶는 방식은 Topics 페이지(src/app/research/topics/page.tsx)와 같다. 그 페이지의 주제를 바꾸면 여기도 맞춘다.
  * 항목마다 영문 이름과 핵심 낱말만 적는다. 한글 풀이(그래프 표현학습 등)와 풀어 쓴 설명은 Topics 페이지에 있다 (목록 아래의 Read More).
  * 낱말은 Topics 페이지의 항목에서 가져온다. 자연스러운 우리말 이름이 있는 것만 한글로 쓰고, 없는 것은 억지로 옮기지 않고 Topics의 영어 표현 그대로 쓴다.
- * highlighted에 적은 낱말은 굵은 글씨와 초록 밑줄로 눈에 띄게 한다. Topics 페이지에서 표시한 항목(최근에 더한 주제와 중심 주제)과 같은 것을 고른다.
- * Topics 페이지는 같은 항목에 노란 표시(.highlight)를 쓴다. 여기는 좁은 카드에 낱말이 몰려 있어 노란 칸이 많으면 어수선해서 밑줄로 바꿨다.
+ * highlighted에 적은 낱말은 짙은 글자로 적는다 (나머지 낱말은 회색이다). Topics 페이지에서 표시한 항목(최근에 더한 주제와 중심 주제)과 같은 것을 고른다.
+ * Topics 페이지는 같은 항목에 얇은 노란 형광 밑줄을 긋는다 (그 파일의 MARKER_CLASS). 여기는 좁은 카드에 낱말이 몰려 있어 표시가 많으면 어수선해서 글자색만 달리한다 (아래의 HIGHLIGHTED_CLASS).
+ * explained에 적은 낱말은 연구 키워드 12가지다 (낱말 → src/components/Research/topicKeywords.ts의 id). 짙은 글자에 회색 점선 밑줄과 (i) 아이콘이 붙고,
+ * 누르면 Topics 페이지와 같은 설명 창이 이 페이지 위에 뜬다 (아래의 ExplainedKeyword와 페이지 끝의 TopicKeywordDialog).
+ * 점선 밑줄은 이 사이트에서 "눌린다"는 표시다 (뉴스 제목, 구성원 이름, 논문 링크). 그래서 눌리지 않는 highlighted 낱말에는 밑줄을 긋지 않는다.
+ * 두 가지 모두 노란 형광 밑줄을 쓰다가 2026-12-13에 지금 모양으로 바꿨다: 카드가 노란색으로 덮여 어수선했고, 다른 링크들과 모양이 달랐다.
+ * 어느 쪽도 굵게 하지 않는다 (2026-12-13): 한 카드에 열 개 넘게 몰려 있어 모두 굵으면 카드가 무거워진다.
+ * 이 낱말들은 Topics 페이지의 Approaches 카드에 적힌 이름 그대로이고 순서도 그 카드와 같다 (창의 이전·다음이 그 순서로 넘긴다). 거기서 키워드를 더하거나 빼거나 이름이나 순서를 고치면 여기도 맞춘다.
+ * 하나만 한글이다: "뉴로심볼릭 추론"(Topics의 Neuro-Symbolic Reasoning). 연구실이 쓰는 우리말 이름이 있어서 위의 규칙대로 한글로 적는다.
+ * Topics 카드는 Test-Time Training (TTT), On-Policy Distillation (OPD), Discrete Flow Matching (DFM)에 약어를 붙이지만 여기는 붙이지 않는다:
+ * 붙이면 넓은 화면에서 Graph Intelligence가 3줄에서 4줄이 되고 휴대폰에서도 한 줄씩 늘어난다 (2026-12-13에 재 봄).
  */
-const RESEARCH_TOPIC_GROUPS: { name: string; topics: { name: string; keywords: string[]; highlighted?: string[] }[] }[] = [
+const RESEARCH_TOPIC_GROUPS: { name: string; topics: { name: string; keywords: string[]; highlighted?: string[]; explained?: Record<string, string> }[] }[] = [
     {
         name: "Approaches",
         topics: [
             {
                 name: "Graph Intelligence",
-                keywords: ["그래프 신경망", "지식그래프 완성·구축", "동적 그래프", "그래프 파운데이션 모델", "Prior-Fitted Networks (PFN)", "Temporal/Hyper-relational KGs"],
-                highlighted: ["동적 그래프", "그래프 파운데이션 모델", "Prior-Fitted Networks (PFN)"],
+                keywords: ["그래프 신경망", "지식그래프 완성·구축", "동적 그래프", "Graph and KG Foundation Models", "Prior-Fitted Networks (PFN)", "Joint Embedding Predictive Architecture (JEPA)", "Test-Time Training"],
+                highlighted: ["동적 그래프"],
+                explained: {
+                    "Graph and KG Foundation Models": "kgfm",
+                    "Prior-Fitted Networks (PFN)": "pfn",
+                    "Joint Embedding Predictive Architecture (JEPA)": "jepa",
+                    "Test-Time Training": "ttt",
+                },
             },
             {
                 name: "Language Intelligence",
-                keywords: ["LLM 에이전트의 지식 통합·추론", "뉴로심볼릭 추론", "Logic Rules", "Consistency", "지식·LLM 증류", "Self-Evolving and On-Policy Distillation"],
-                highlighted: ["뉴로심볼릭 추론", "Self-Evolving and On-Policy Distillation"],
+                keywords: ["LLM 에이전트의 지식 통합·추론", "지식·LLM 증류", "On-Policy Distillation", "뉴로심볼릭 추론", "Latent Reasoning", "Self-Evolving Agents"],
+                explained: {
+                    "On-Policy Distillation": "opd",
+                    "뉴로심볼릭 추론": "neuro-symbolic-reasoning",
+                    "Latent Reasoning": "latent-reasoning",
+                    "Self-Evolving Agents": "self-evolving-agents",
+                },
             },
             {
                 name: "Graph-Language Fusion",
-                keywords: ["텍스트-그래프 변환", "GraphRAG, Agentic RAG", "Graph-Driven Agents", "지식 기반 응답 생성", "LLM 에이전트", "NL-to-Graph Query"],
-                highlighted: ["GraphRAG, Agentic RAG"],
+                keywords: ["텍스트-그래프 변환", "Discrete Flow Matching", "Graph Tokenization", "GraphRAG & Agentic RAG", "Agentic Memory", "NL-to-Graph Query"],
+                explained: {
+                    "Discrete Flow Matching": "dfm",
+                    "Graph Tokenization": "graph-tokenization",
+                    "GraphRAG & Agentic RAG": "graphrag-agentic-rag",
+                    "Agentic Memory": "agentic-memory",
+                },
             },
         ],
     },
     {
         name: "Applications",
         topics: [
-            { name: "Graph-Centric AI", keywords: ["노드·그래프 분류", "링크 예측", "Graph Generation", "지식그래프 완성"], highlighted: ["링크 예측"] },
+            { name: "Graph-Centric AI", keywords: ["노드·그래프 분류", "링크 예측", "Graph Generation", "지식그래프 구축·검증"], highlighted: ["링크 예측"] },
             {
                 name: "Language-Centric AI",
                 keywords: ["질의응답", "정보 검색/추출", "지식그래프 질의응답", "문서 분석", "지식·LLM 증류 및 응용"],
@@ -63,6 +90,39 @@ const RESEARCH_TOPIC_GROUPS: { name: string; topics: { name: string; keywords: s
         ],
     },
 ];
+
+/**
+ * 눈에 띄게 할 낱말(highlighted)과 눌러서 설명을 보는 낱말(explained)의 글자색 (글씨는 보통 굵기). 둘레의 다른 낱말은 text-gray-600이다.
+ */
+const HIGHLIGHTED_CLASS = "text-gray-800";
+
+/**
+ * 눌러서 설명 창을 여는 연구 키워드 (RESEARCH_TOPIC_GROUPS의 explained): 짙은 글자, 회색 점선 밑줄, 끝에 (i) 아이콘.
+ * 마우스를 올리면 글자가 초록이 되고 밑줄이 초록 실선이 된다. 뉴스 제목이나 구성원 이름 링크(src/components/Board/NewsList.tsx 등)와 같은 모양이다.
+ * 다만 그 링크들이 쓰는 글자 장식 밑줄(underline decoration-dotted)은 끝의 아이콘 아래로 이어지지 않아서, 여기서는 아래쪽 테두리로 선을 긋는다:
+ * 선이 아이콘 아래까지 가고, 낱말이 두 줄로 나뉘면 줄마다 그려진다. 글자 안 요소의 위아래 테두리와 여백은 줄 높이에 들지 않으므로 줄 수는 그대로다.
+ * 선의 높이를 바꾸려면 pb-px(글자 상자와 선 사이)를, 굵기를 바꾸려면 border-b-[1.5px]를 고친다. 좌우 여백은 두지 않는다: 여백을 주면 낱말이 넓어져 줄 수가 달라진다.
+ * 보통의 링크다: 누르면 주소 끝에 #id가 붙고(/#jepa), 페이지 끝에 둔 설명 창(TopicKeywordDialog)이 그 주소를 보고 열린다. Topics 페이지의 KeywordLink와 같은 방식이다.
+ * 마지막 낱말과 아이콘은 한 덩어리로 묶는다: 줄 끝에서 아이콘만 다음 줄로 떨어지지 않게 한다.
+ */
+function ExplainedKeyword({ id, children }: { id: string; children: string }) {
+    const cut = children.lastIndexOf(" ");
+    const head = cut < 0 ? "" : children.slice(0, cut + 1);
+    const tail = cut < 0 ? children : children.slice(cut + 1);
+    return (
+        <a
+            href={`#${id}`}
+            aria-haspopup="dialog"
+            className={`${HIGHLIGHTED_CLASS} box-decoration-clone border-b-[1.5px] border-dotted border-gray-400 pb-px cursor-pointer transition-colors hover:border-solid hover:border-brand-primary hover:text-brand-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary`}
+        >
+            {head}
+            <span className="whitespace-nowrap">
+                {tail}
+                <TopicKeywordIcon />
+            </span>
+        </a>
+    );
+}
 
 export default async function Page() {
     const [newsItems, profileLinks, seminars, galleryItems, papers, patents, projects] = await Promise.all([
@@ -185,8 +245,10 @@ export default async function Page() {
                         색은 Topics 페이지와 같은 역할로 쓴다: 묶음 이름(Approaches, Applications)은 그 페이지의 구역 제목처럼 짙은 글자에 초록 밑줄을 가운데에 두고,
                         주제 이름은 그 페이지의 카드 제목처럼 초록색이다. 항목 하나는 이름 줄(영문 이름)과 낱말 줄이다.
                         낱말 하나하나는 줄 중간에서 끊기지 않는다 (줄은 낱말과 낱말 사이에서만 바뀐다). 낱말 줄은 첫 줄을 채운 뒤에 다음 줄로 넘어간다.
-                        넓은 화면(xl 이상, 카드 안쪽 폭 570px)에서 Approaches의 낱말 줄은 모두 두 줄, Applications는 되도록 한 줄이 되게 낱말의 길이를 맞춰 두었다
-                        (세 항목 × 세 줄과 네 항목 × 두 줄이라 두 카드의 높이가 거의 같다). 낱말을 고칠 때 이 줄 수가 유지되는지 본다. */}
+                        다만 낱말 하나가 카드 폭보다 길면(좁은 화면의 "Joint Embedding Predictive Architecture (JEPA)") 그 낱말 안에서 줄이 바뀐다 (max-w-full).
+                        넓은 화면(xl 이상, 카드 안쪽 폭 570px)에서 Approaches의 낱말 줄은 Graph Intelligence만 세 줄이고 나머지는 두 줄, Applications는 되도록 한 줄이다.
+                        연구 키워드를 전체 이름으로 적느라 Graph Intelligence가 세 줄이 되었다 (2026-12-13). 두 카드의 높이는 같게 늘어나고 Applications 쪽 항목 사이가 그만큼 넓어진다.
+                        낱말을 고칠 때 이 줄 수가 유지되는지 본다. */}
                     <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-5 break-keep text-left">
                         {RESEARCH_TOPIC_GROUPS.map((group) => (
                             <section key={group.name} className="flex flex-col bg-white px-4 md:px-5 pt-3 md:pt-3.5 pb-1 rounded-xl border border-gray-200 hover:border-brand-primary shadow-sm hover:shadow-md transition-all duration-200">
@@ -201,14 +263,19 @@ export default async function Page() {
                                                 {topic.name}
                                             </p>
                                             <p className="mt-0.5 text-[14.5px] md:text-[16.5px] text-gray-600 leading-snug">
-                                                {topic.keywords.map((keyword, index) => (
-                                                    <Fragment key={keyword}>
-                                                        <span className="inline-block">
-                                                            {topic.highlighted?.includes(keyword) ? <span className="font-semibold text-gray-800 underline underline-offset-4 decoration-brand-primary decoration-[1.5px]">{keyword}</span> : keyword}
-                                                            {index < topic.keywords.length - 1 && ','}
-                                                        </span>{' '}
-                                                    </Fragment>
-                                                ))}
+                                                {topic.keywords.map((keyword, index) => {
+                                                    const explainedId = topic.explained?.[keyword];
+                                                    return (
+                                                        <Fragment key={keyword}>
+                                                            <span className="inline-block max-w-full">
+                                                                {explainedId
+                                                                    ? <ExplainedKeyword id={explainedId}>{keyword}</ExplainedKeyword>
+                                                                    : topic.highlighted?.includes(keyword) ? <span className={HIGHLIGHTED_CLASS}>{keyword}</span> : keyword}
+                                                                {index < topic.keywords.length - 1 && ','}
+                                                            </span>{' '}
+                                                        </Fragment>
+                                                    );
+                                                })}
                                             </p>
                                         </li>
                                     ))}
@@ -393,6 +460,8 @@ export default async function Page() {
                 </div>
             </div> */}
 
+            {/* 연구 키워드 설명 창. "Explore Our Research Topics"의 Approaches 카드에서 (i)가 붙은 낱말(#id)을 누르면 열린다. Topics 페이지와 같은 창이다. */}
+            <TopicKeywordDialog />
         </>
     )
 }
