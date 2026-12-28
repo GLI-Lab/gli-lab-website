@@ -50,7 +50,7 @@
   role: {type: phd, title: Ph.D. Student (3학기)}
   name: {en: Bonyou Koo, ko: 구본유}
   education: {bs: "Computer Science & Engineering, Pukyong National University", ms: "Information Convergence Engineering, Pusan National University", phd: null}
-  interests: [Graph ML/DL, Graph Anomaly Detection, Text-Attributed Graph]
+  interests: [Graph ML/DL, Graph Representation Learning, Graph Anomaly Detection]
   contacts: {emails: ["number9you@gmail.com"], homepage: ["sites.google.com/view/bonyoukoo/home"], github: ["ninethyou"], linkedin: null, scholar: ["qAHKxYQAAAAJ"]}
   status: 
     period: {admission: "2025.09", graduation: null}
@@ -66,7 +66,7 @@
   role: {type: phd-ms, title: Integrated M.S./Ph.D. Student (4학기)}
   name: {en: Hye-Yoon Baek, ko: 백혜윤}
   education: {bs: ["English Language & Literature, Konkuk University", "Smart ICT Convergence, Konkuk University"], ms: "Computer Science & Engineering, Konkuk University", phd: null}
-  interests: [Graph ML/DL, Information Retrieval, Neuro-Symbolic LLM, Logical Consistency of LLMs]
+  interests: [Graph ML/DL, Neuro-Symbolic LLM, Logical Rule Reasoning, Information Extraction]
   contacts: {emails: ["hyeyoonbaek@gmail.com", "hannah100@konkuk.ac.kr"], homepage: ["hyeyoon100.github.io"], github: ["hyeyoon100"], linkedin: ["hye-yoon-baek1205"], scholar: ["dnfkkDUAAAAJ"]}
   status: 
     period: {admission: "2025.03", graduation: null}
@@ -80,7 +80,7 @@
   role: {type: phd-ms, title: Integrated M.S./Ph.D. Student (4학기)}
   name: {en: Dongcheon Lee, ko: 이동천}
   education: {bs: "Mathematics, Gyeongsang National University", ms: "Computer Science & Engineering, Konkuk University", phd: null}
-  interests: [Graph ML/DL, Retrieval-Augmented LLM, KG-Based Question Answering]
+  interests: [Graph ML/DL, GraphRAG, (Temporal) Knowledge Graph Question Answering, Agentic Reasoning]
   contacts: {emails: ["ehdcjs987@gmail.com"], homepage: null, github: ["leedongcheon"], linkedin: null}
   status: 
     period: {admission: "2025.03", graduation: null}
@@ -110,7 +110,7 @@
   role: {type: ms, title: M.S. Student (3학기)}
   name: {en: Hae-Yoon Koo, ko: 구해윤}
   education: {bs: "Computer Science & Engineering, Dong-A University", ms: "Computer Science & Engineering, Konkuk University", phd: null}
-  interests: [Graph ML/DL, Sequential Recommender Systems, LLM-Based Recommender Systems]
+  interests: [Graph ML/DL, Graph Tokenization, Generative Recommendation]
   contacts: {emails: ["hykoo0601@gmail.com"], homepage: null, github: ["sunyoonk"], linkedin: ["sunyoonk"]}
   status: 
     period: {admission: "2025.09", graduation: null}
@@ -123,7 +123,7 @@
   role: {type: ms, title: M.S. Student (2학기)}
   name: {en: Jinho Choi, ko: 최진호}
   education: {bs: "Industrial Engineering, Konkuk University", ms: "Computer Science & Engineering, Konkuk University", phd: null}
-  interests: [Graph ML/DL, Information Retrieval, Graph-based RAG, KG-Based Question Answering]
+  interests: [Graph ML/DL, GraphRAG, Knowledge Graph Question Answering, Agentic Reinforcement Learning]
   contacts: {emails: ["jhc12931293@gmail.com", "jinho159@konkuk.ac.kr"], homepage: null, github: ["ChoiPi2"], linkedin: ["jinho-choi-ab4916335"], scholar: ["HZX5Eg0AAAAJ"]}
   status: 
     period: {admission: "2026.03", graduation: null}
@@ -136,7 +136,7 @@
   role: {type: ms, title: M.S. Student (1학기)}
   name: {en: Jongwoo Yun, ko: 윤종우}
   education: {bs: ["Business Administration, Kangwon National University", "AI and Data Science, Kangwon National University"], ms: null, phd: null}
-  interests: [Graph ML/DL]
+  interests: [Graph ML/DL, Graph Anomaly Detection, Dynamic Graph]
   contacts: {emails: ["jooo316@naver.com"], homepage: null, github: ["jongwoogit"], linkedin: null}
   status: 
     period: {admission: "2026.09", graduation: null}
@@ -149,7 +149,7 @@
   role: {type: ms, title: M.S. Student (1학기)}
   name: {en: Wongyu Park, ko: 박원규}
   education: {bs: ["Department of Information Communications Engineering, Soonchunhyang University", "Intelligent Information and Communications, Soonchunhyang University"], ms: null, phd: null}
-  interests: [Graph ML/DL]
+  interests: [Graph ML/DL, Temporal Knowledge Graph Forecasting, LLMs for Graph Reasoning]
   contacts: {emails: ["parkwongyu0408@gmail.com"], homepage: null, github: ["Won-Gyu01"], linkedin: null}
   status: 
     period: {admission: "2026.09", graduation: null}
@@ -165,7 +165,7 @@
   role: {type: ims, title: Undergraduate Student (4학년 2학기)}
   name: {en: Seyeong Kim, ko: 김세영}
   education: {bs: ["Computer Science & Engineering, Konkuk University", "Applied Statistics, Konkuk University"], ms: null, phd: null}
-  interests: [Graph ML/DL, Temporal KG Forecasting, Graph-based RAG, KG-Based Question Answering]
+  interests: [Graph ML/DL, Temporal Knowledge Graph Forecasting, Temporal Knowledge Graph Foundation Model, Knowledge Graph Question Answering]
   contacts: {emails: ["people7261@naver.com"], homepage: null, github: ["k-seyeong"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -191,7 +191,7 @@
   role: {type: ims, title: Undergraduate Student (4학년 2학기)}
   name: {en: Wonhee Son, ko: 손원희}
   education: {bs: ["Computer Science & Engineering, Konkuk University"], ms: null, phd: null}
-  interests: [Graph ML/DL]
+  interests: [Graph ML/DL, Neuro-Symbolic AI, Logical Rule Reasoning]
   contacts: {emails: ["whsonwh@gmail.com"], homepage: null, github: ["sonwh123"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -204,7 +204,7 @@
   role: {type: ims, title: Undergraduate Student (5학년 1학기)}
   name: {en: Dayeon Hong, ko: 홍다연}
   education: {bs: ["Computer Science & Engineering, Konkuk University"], ms: null, phd: null}
-  interests: [Graph ML/DL]
+  interests: [Graph ML/DL, Graph Generation, Graph Tokenization, Graph-LLM Integration, Sequential Recommendation, Generative Recommendation]
   contacts: {emails: ["yscarlet214@gmail.com"], homepage: null, github: ["yscarlet"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -217,8 +217,8 @@
   role: {type: ims, title: Undergraduate Student (4학년 2학기)}
   name: {en: Jin-Gyeom Kim, ko: 김진겸}
   education: {bs: ["Computer Security Engineering, Myongji College"], ms: null, phd: null}
-  interests: [Graph ML/DL, Provenance Graph, LLM-based Anomaly Detection]
-  contacts: {emails: ["ronan@rutile.tech"], homepage: null, github: ["HUMBLE25"], linkedin: ["rutilegyeom"]}
+  interests: [Graph ML/DL, Neuro-Symbolic AI, Knowledge Graph Reasoning]
+  contacts: {emails: ["ronan@rutile.co.kr"], homepage: null, github: ["HUMBLE25"], linkedin: ["rutilegyeom"]}
   status: 
     period: {admission: null, graduation: null}
     joined: {start: "2026.05", end: "Present"}
@@ -237,7 +237,7 @@
   role: {type: intern, title: Undergraduate Student (2학년 2학기)}
   name: {en: Sang-Hyun Park, ko: 박상현}
   education: {bs: "Liberal Studies in Engineering, Konkuk University", ms: null, phd: null}
-  interests: [Graph ML/DL, Graph-based RAG, KG-Based Question Answering]
+  interests: [Self-Supervised Learning, Latent World Models, Graph Foundation Models]
   contacts: {emails: ["psh030122@gmail.com"], homepage: null, github: ["geosang122"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -250,7 +250,7 @@
   role: {type: intern, title: Undergraduate Student (3학년 2학기)}
   name: {en: Yewon Sa, ko: 사예원}
   education: {bs: "Computer Science & Engineering, Konkuk University", ms: null, phd: null}
-  interests: [Graph ML/DL, LLM-based Recommender Systems]
+  interests: [Graph ML/DL, Generative Recommendation, LLM Efficiency]
   contacts: {emails: ["bear100152@gmail.com"], homepage: null, github: ["BearYeWon"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -263,7 +263,7 @@
   role: {type: intern, title: Undergraduate Student (3학년 2학기)}
   name: {en: Hwan Choi, ko: 최환}
   education: {bs: "Computer Science & Engineering, Konkuk University", ms: null, phd: null}
-  interests: [Graph ML/DL, Rule-aware LLM]
+  interests: [Graph ML/DL, GraphRAG, Agentic RAG, Knowledge Graph Question Answering]
   contacts: {emails: ["hoan0616@naver.com"], homepage: null, github: ["Hwan616"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
@@ -289,11 +289,50 @@
   role: {type: intern, title: Undergraduate Student (3학년 2학기)}
   name: {en: Jihyun Choi, ko: 최지현}
   education: {bs: ["Computer Science & Engineering, Konkuk University"], ms: null, phd: null}
-  interests: [Graph ML/DL]
+  interests: [Graph ML/DL, Graph Tokenization, Generative Recommendation, GraphRAG, Agentic RAG]
   contacts: {emails: ["august0511@naver.com"], homepage: null, github: ["Bb-jh"], linkedin: null}
   status: 
     period: {admission: null, graduation: null}
     joined: {start: "2025.12", end: "Present"}
     affiliation: {current: null, verified: null}
   quote: 오늘 걷지 않으면 내일은 뛰어야 한다
+  reflection: 
+
+- id: "[2027.01] 현종화"
+  role: {type: intern, title: Undergraduate Student (3학년 2학기)}
+  name: {en: Jonghwa Hyun, ko: 현종화}
+  education: {bs: ["Smart ICT Convergence, Konkuk University", "Cultural Contents, Konkuk University"], ms: null, phd: null}
+  interests: [Graph ML/DL]
+  contacts: {emails: ["hjh021229@konkuk.ac.kr", "hjh021229@gmail.com"], homepage: null, github: ["hynzzong"], linkedin: ["hyunjonghwa"]}
+  status: 
+    period: {admission: null, graduation: null}
+    joined: {start: "2027.01", end: "Present"}
+    affiliation: {current: null, verified: null}
+  quote: 
+  reflection: 
+
+- id: "[2027.01] 장윤지"
+  role: {type: intern, title: Undergraduate Student (2학년 2학기)}
+  name: {en: Yoonji Jang, ko: 장윤지}
+  education: {bs: "Computer Science & Engineering, Konkuk University", ms: null, phd: null}
+  interests: [Graph ML/DL]
+  contacts: {emails: ["gracespacer@gmail.com"], homepage: null, github: ["gracespacer"], linkedin: null}
+  status: 
+    period: {admission: null, graduation: null}
+    joined: {start: "2027.01", end: "Present"}
+    affiliation: {current: null, verified: null}
+  quote: 
+  reflection: 
+
+- id: "[2027.01] 조영기"
+  role: {type: intern, title: Undergraduate Student (3학년 2학기)}
+  name: {en: Youngki Jo, ko: 조영기}
+  education: {bs: "Computer Science & Engineering, Konkuk University", ms: null, phd: null}
+  interests: [Graph ML/DL]
+  contacts: {emails: ["joray7190@gmail.com"], homepage: null, github: ["jray7890"], linkedin: null}
+  status: 
+    period: {admission: null, graduation: null}
+    joined: {start: "2027.01", end: "Present"}
+    affiliation: {current: null, verified: null}
+  quote: 
   reflection: 
